@@ -1,0 +1,12 @@
+{
+  "name": "blind-router",
+  "private": true,
+  "type": "module",
+  "description": "盲路由：校验企业租户，统计密文字节，原样转发密文。不持有解密私钥。",
+  "scripts": {
+    "start": "node src/index.js"
+  },
+  "dependencies": {
+    "express": "^4.21.2"
+  }
+}

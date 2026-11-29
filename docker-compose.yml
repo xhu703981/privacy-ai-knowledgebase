@@ -1,0 +1,95 @@
+name: privacy-ai-blind-router
+
+# 一键演示：前端工作台 + 盲路由 + 模拟飞地。
+# 浏览器使用宿主机端口。容器之间由盲路由用服务名访问飞地。
+# 盲路由的 environment 故意不包含 TEE_KEY_SEED、LLM_API_KEY、PHALA_API_KEY、NEAR_AI_API_KEY。
+
+services:
+  tee-enclave-mock:
+    build:
+      context: .
+      dockerfile: tee-enclave-mock/Dockerfile
+    environment:
+      PORT: "8641"
+      TEE_KEY_SEED: ${TEE_KEY_SEED:-privacy-ai-blind-router-demo-v1}
+      TEE_PROVIDER: ${TEE_PROVIDER:-mock}
+      LLM_BASE_URL: ${LLM_BASE_URL:-}
+      LLM_API_KEY: ${LLM_API_KEY:-}
+      LLM_MODEL: ${LLM_MODEL:-deepseek-chat}
+      PHALA_BASE_URL: ${PHALA_BASE_URL:-}
+      PHALA_API_KEY: ${PHALA_API_KEY:-}
+      PHALA_MODEL: ${PHALA_MODEL:-}
+      NEAR_AI_BASE_URL: ${NEAR_AI_BASE_URL:-}
+      NEAR_AI_API_KEY: ${NEAR_AI_API_KEY:-}
+      NEAR_AI_MODEL: ${NEAR_AI_MODEL:-}
+      PIN_FILE: /app/trust/pinned-public.json
+      CORS_ORIGIN: "*"
+    ports:
+      - "${TEE_PORT:-8641}:8641"
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:8641/health').then((r)=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
+        ]
+      interval: 5s
+      timeout: 4s
+      retries: 20
+      start_period: 10s
+
+  blind-router:
+    build:
+      context: .
+      dockerfile: blind-router/Dockerfile
+    environment:
+      PORT: "8640"
+      TEE_UPSTREAM: http://tee-enclave-mock:8641
+      DEMO_API_KEY: ${DEMO_API_KEY:-sk-demo-blind-router}
+      TENANT_ID: ${TENANT_ID:-demo-enterprise}
+      TENANT_NAME: ${TENANT_NAME:-演示企业}
+      CORS_ORIGIN: "*"
+      USAGE_FILE: /data/usage.json
+    ports:
+      - "${ROUTER_PORT:-8640}:8640"
+    volumes:
+      - router-data:/data
+    depends_on:
+      tee-enclave-mock:
+        condition: service_healthy
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:8640/health').then((r)=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
+        ]
+      interval: 5s
+      timeout: 4s
+      retries: 20
+      start_period: 5s
+
+  frontend:
+    build:
+      context: .
+      dockerfile: frontend/Dockerfile
+    environment:
+      ROUTER_PUBLIC_URL: ${ROUTER_PUBLIC_URL:-http://127.0.0.1:8640}
+      TEE_PUBLIC_URL: ${TEE_PUBLIC_URL:-http://127.0.0.1:8641}
+      DEMO_API_KEY: ${DEMO_API_KEY:-sk-demo-blind-router}
+    ports:
+      - "${FRONTEND_PORT:-4317}:4317"
+    depends_on:
+      blind-router:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:4317/"]
+      interval: 5s
+      timeout: 4s
+      retries: 20
+      start_period: 3s
+
+volumes:
+  router-data:

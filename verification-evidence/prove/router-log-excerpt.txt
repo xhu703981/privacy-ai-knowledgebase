@@ -1,0 +1,5 @@
+======== 盲路由演示日志 / BLIND COURIER ========
+[BLIND-ROUTER][CIPHERTEXT-ONLY] 我收到的 messages 是 Base64 密文。我没有私钥，不能也不打算解密。
+[BLIND-ROUTER][CIPHERTEXT-ONLY] tenant=demo-enterprise requestId=prove-http model=deepseek-chat bytes=328 sha256=0ce0e9531825e2ef2325cce36a8a4b875b23aa49fe8bd8c53b8c0f2ba09ec89f head=vEG9J3w/aJdW2e+aCjYFOZRAalhQm9PALkK3zE2ywEJD6jyp…
+[BLIND-ROUTER][CIPHERTEXT-ONLY] 若上一行 head 能被读成中文问题或文档原文，则本演示失败。
+[BLIND-ROUTER][CIPHERTEXT-ONLY] 已原样回传飞地响应 bytes=1931 累计请求=5。响应体未解密。

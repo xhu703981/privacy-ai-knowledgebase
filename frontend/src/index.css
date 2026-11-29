@@ -1,0 +1,24 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  color-scheme: light;
+}
+
+body {
+  margin: 0;
+  min-height: 100vh;
+  background:
+    radial-gradient(circle at top left, rgba(28, 122, 69, 0.08), transparent 28%),
+    linear-gradient(180deg, #e7eee9 0%, #f3f0e8 40%, #e7eee9 100%);
+}
+
+#root {
+  min-height: 100vh;
+}
+
+pre {
+  white-space: pre-wrap;
+  word-break: break-all;
+}

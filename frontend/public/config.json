@@ -1,0 +1,5 @@
+{
+  "routerUrl": "http://127.0.0.1:8640",
+  "teeUrl": "http://127.0.0.1:8641",
+  "demoApiKey": "sk-demo-blind-router"
+}

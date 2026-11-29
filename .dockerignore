@@ -1,0 +1,10 @@
+**/.git
+**/node_modules
+**/.run
+**/dist
+**/data
+**/coverage
+**/*.log
+.env
+.cursor
+verification-evidence

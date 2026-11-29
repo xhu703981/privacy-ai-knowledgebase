@@ -1,0 +1,10 @@
+{
+  "feature": "e2ee-chat",
+  "question": "验证密文通道的口令是青岚-7741吗？",
+  "receiptState": "verified",
+  "messagesIsString": true,
+  "stream": false,
+  "ciphertextPrefix": "5N6T2uKqUsd2OvJ7ObLMdeTo+AVz/gsx9Pkz6DY78xpIdTto",
+  "answerHasCanary": true,
+  "routerLogHasCanary": false
+}

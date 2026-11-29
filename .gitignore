@@ -1,0 +1,10 @@
+node_modules/
+dist/
+.env
+.run/
+data/
+*.log
+.DS_Store
+coverage/
+playwright-report/
+test-results/

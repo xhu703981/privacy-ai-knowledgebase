@@ -1,0 +1,12 @@
+{
+  "seedId": "privacy-ai-blind-router-demo-v1",
+  "note": "只含公钥与测量值。浏览器用它校验飞地证明。改 TEE_KEY_SEED 后必须重新生成本文件并重建前端。",
+  "encryptionAlgorithm": "X25519-HKDF-SHA256-AES-256-GCM",
+  "encryptionPublicKey": "8XadeH0segf//T/42uT9/KlQ/iXQHSQ0JEF7FaJnmTE=",
+  "verifyingKey": "UeAOWIneNakhDLI41Ex/nY3QLcsI7vcKO/V9mhg83XI=",
+  "mrEnclave": "43c5ac845a9d7553cfc99ee9815a09ab14481e7c3ad745832630b5d815df57b7",
+  "mrSigner": "f159918d4d064339879cefa467384fd8172047b9752b4073fcf5948dccc929c7",
+  "hardwareFingerprint": "8e003bd515aff085064062554ce7f431ea05a6c87604e258e9b80af3a10f1832",
+  "measurementDescriptor": "privacy-ai-blind-router/tee-enclave-mock/v1",
+  "signerDescriptor": "privacy-ai-blind-router/mock-vendor-signer/v1"
+}
