@@ -12,6 +12,8 @@ import fs from "node:fs";
 import crypto from "node:crypto";
 import { loadKeys } from "./keys.js";
 import { complete } from "./adapters/inference.js";
+import { resolveInferenceMode } from "./mode.js";
+import { fetchRemoteAttestation } from "./remote-attestation.js";
 import {
   importX25519PrivatePkcs8,
   importEd25519PrivatePkcs8,
@@ -74,7 +76,16 @@ if (probeOpen.probe !== "boot") {
 console.log("[TEE] 启动自检通过：X25519 + HKDF-SHA256 + AES-256-GCM 往返成功。探测明文未写入日志。");
 console.log(`[TEE] 加密公钥 ${keys.encryptionPublicKey}`);
 console.log(`[TEE] 硬件指纹 ${keys.hardwareFingerprint}`);
-console.log(`[TEE] 适配器 TEE_PROVIDER=${process.env.TEE_PROVIDER || "mock"}（私钥不出本进程）`);
+const bootMode = resolveInferenceMode();
+console.log(
+  `[TEE] MOCK_MODE=${process.env.MOCK_MODE ?? "(unset)"} 推理=${bootMode.kind} provider=${bootMode.provider}（私钥不出本进程）`,
+);
+
+let remoteAttestationPromise;
+function remoteAttestation() {
+  if (!remoteAttestationPromise) remoteAttestationPromise = fetchRemoteAttestation();
+  return remoteAttestationPromise;
+}
 
 async function buildAttestation() {
   const issuedAt = new Date();
@@ -96,11 +107,12 @@ async function buildAttestation() {
     issuedAt: issuedAt.toISOString(),
     expiresAt: expiresAt.toISOString(),
     reportId: crypto.randomUUID(),
-    // 真实远程证明放进 quote。mock-v1 只说明“这里将来换 DCAP / Phala quote”。
+    // 加密通道继续用钉扎的 mock-v1。远程证明只是附加状态，失败不影响绿盾。
     quote: {
       format: "mock-v1",
       body: "REPLACE_WITH_DCAP_OR_PHALA_QUOTE",
     },
+    remoteAttestation: await remoteAttestation(),
   };
   const signature = await signBytes(edPriv, new TextEncoder().encode(canonicalJson(body)));
   return { ...body, signature: bytesToB64(signature) };
@@ -123,6 +135,9 @@ async function buildReceipt(fields) {
     promptSha256: fields.promptSha256,
     completionSha256: fields.completionSha256,
     requestCiphertextSha256: fields.requestCiphertextSha256,
+    calledUpstream: fields.calledUpstream === true,
+    inferenceMode: fields.inferenceMode || "stub",
+    ...(fields.attempted ? { attempted: fields.attempted } : {}),
   };
   const signature = await signBytes(edPriv, new TextEncoder().encode(canonicalJson(body)));
   return { body, signature: bytesToB64(signature) };
@@ -149,6 +164,8 @@ app.get("/health", (_req, res) => {
     provider: process.env.TEE_PROVIDER || "mock",
     stream: false,
     holdsPrivateKey: true,
+    mockMode: process.env.MOCK_MODE ?? null,
+    inference: resolveInferenceMode().kind,
     publicKeyOnlyAt: "/v1/attestation",
   });
 });
@@ -159,10 +176,10 @@ app.get("/v1/attestation", async (_req, res) => {
 
 app.get("/v1/adapter", (_req, res) => {
   res.json({
-    active: process.env.TEE_PROVIDER || "mock",
-    implemented: ["mock", "openai-compatible"],
-    stubs: ["phala-redpill", "near-ai"],
-    note: "Phala 与 NEAR 只有在对应 BASE_URL 和 API_KEY 同时存在时才会出站，否则返回 NOT_WIRED。",
+    active: resolveInferenceMode(),
+    mockMode: process.env.MOCK_MODE ?? null,
+    implemented: ["mock", "openai-compatible", "phala-redpill", "near-ai"],
+    note: "MOCK_MODE=true 强制演示存根。真实适配器缺配置或调用失败时回退存根，并在回执里标明 calledUpstream=false。",
   });
 });
 
@@ -214,12 +231,16 @@ app.post("/v1/inference", async (req, res) => {
       model: inner.model || body.model,
     });
   } catch (error) {
-    console.error(`[TEE] 推理失败 code=${error.code || "inference_failed"}（响应体已省略）`);
-    res.status(502).json({
-      error: "inference_failed",
-      code: error.code || "inference_failed",
-    });
-    return;
+    console.error(`[TEE][ADAPTER] 推理异常，回退演示存根 code=${error.code || "inference_failed"}`);
+    completion = {
+      content: "已在加密通道内收到请求。当前没有可引用的内容。",
+      model: "local-stub",
+      provider: "local-stub",
+      stub: true,
+      calledUpstream: false,
+      inferenceMode: "stub",
+      attempted: "inference-failed",
+    };
   }
 
   const responsePayload = {
@@ -227,6 +248,8 @@ app.post("/v1/inference", async (req, res) => {
     model: completion.model,
     provider: completion.provider,
     stub: completion.stub,
+    calledUpstream: completion.calledUpstream === true,
+    inferenceMode: completion.inferenceMode || "stub",
   };
   // 用浏览器临时公钥把回答封上。路由拿回去也解不开，因为临时私钥在浏览器里。
   const sealed = await seal({
@@ -248,6 +271,9 @@ app.post("/v1/inference", async (req, res) => {
     promptSha256,
     completionSha256,
     requestCiphertextSha256,
+    calledUpstream: completion.calledUpstream === true,
+    inferenceMode: completion.inferenceMode || "stub",
+    attempted: completion.attempted || "",
   });
 
   console.log(

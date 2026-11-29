@@ -1,0 +1,104 @@
+/**
+ * 回执锚定。
+ *
+ * 只保存回执的 SHA-256。账本和链上数据都没有业务明文，也没有密文。
+ * 没配链时生成带固定前缀算法的模拟交易哈希，同一回执永远得到同一个 0x 值。
+ * 配了 CHAIN_RPC_URL 和 CHAIN_PRIVATE_KEY 才向 EVM 提交；失败就回退模拟，并标明不是上链。
+ */
+import fs from "node:fs";
+import path from "node:path";
+import { receiptDigest, simulatedTxHash } from "../../shared/protocol.js";
+
+const LEDGER = process.env.ANCHOR_LEDGER || path.join(process.cwd(), "data", "anchor-ledger.json");
+
+function loadLedger() {
+  try {
+    const parsed = JSON.parse(fs.readFileSync(LEDGER, "utf8"));
+    if (!parsed || typeof parsed !== "object" || !parsed.anchors) return { anchors: {} };
+    return parsed;
+  } catch {
+    return { anchors: {} };
+  }
+}
+
+function saveLedger(store) {
+  fs.mkdirSync(path.dirname(LEDGER), { recursive: true });
+  fs.writeFileSync(LEDGER, `${JSON.stringify(store, null, 2)}\n`);
+}
+
+function chainConfigured() {
+  return /^0x[0-9a-fA-F]{64}$/.test(String(process.env.CHAIN_PRIVATE_KEY || "").trim()) && Boolean(process.env.CHAIN_RPC_URL);
+}
+
+async function submitEvm(receiptSha256) {
+  const { Wallet, JsonRpcProvider } = await import("ethers");
+  const provider = new JsonRpcProvider(process.env.CHAIN_RPC_URL);
+  const wallet = new Wallet(process.env.CHAIN_PRIVATE_KEY.trim(), provider);
+  const pending = await wallet.sendTransaction({
+    to: wallet.address,
+    value: 0n,
+    data: `0x${receiptSha256}`,
+  });
+  return pending.hash;
+}
+
+function withTimeout(promise, ms) {
+  let timer;
+  return Promise.race([
+    promise,
+    new Promise((_, reject) => {
+      timer = setTimeout(() => reject(Object.assign(new Error("timeout"), { code: "CHAIN_TIMEOUT" })), ms);
+    }),
+  ]).finally(() => clearTimeout(timer));
+}
+
+export async function anchorReceipt(receipt) {
+  if (!receipt?.body?.receiptId || typeof receipt.signature !== "string") {
+    throw new Error("receipt-missing");
+  }
+  const receiptSha256 = await receiptDigest(receipt);
+  let mode = "simulated";
+  let txHash = await simulatedTxHash(receiptSha256);
+  let chain = "local-simulated";
+  let note = "本地模拟锚定，未广播上链";
+
+  if (chainConfigured()) {
+    try {
+      txHash = await withTimeout(submitEvm(receiptSha256), 12000);
+      mode = "evm";
+      chain = process.env.CHAIN_NAME || "evm";
+      note = "已提交到配置的 EVM 网络，链上数据只有回执摘要";
+    } catch (error) {
+      console.warn(`[BLIND-ROUTER][ANCHOR] 链上提交失败，改用本地模拟锚定。code=${error.code || "chain-error"}`);
+      mode = "simulated-fallback";
+      txHash = await simulatedTxHash(receiptSha256);
+      chain = "local-simulated";
+      note = "链上提交失败，已回退本地模拟锚定";
+    }
+  }
+
+  const record = {
+    receiptId: receipt.body.receiptId,
+    receiptSha256,
+    txHash,
+    mode,
+    chain,
+    note,
+    anchoredAt: new Date().toISOString(),
+  };
+  const store = loadLedger();
+  store.anchors[record.receiptId] = record;
+  saveLedger(store);
+  console.log(
+    `[BLIND-ROUTER][ANCHOR] receipt=${record.receiptId} sha256=${receiptSha256} mode=${mode} tx=${txHash} 账本只记录回执摘要，不含明文也不含密文。`,
+  );
+  return record;
+}
+
+export function getAnchor(receiptId) {
+  return loadLedger().anchors[receiptId] || null;
+}
+
+export function anchorModeLabel() {
+  return chainConfigured() ? "evm-configured" : "simulated";
+}

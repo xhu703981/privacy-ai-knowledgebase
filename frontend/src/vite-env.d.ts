@@ -32,7 +32,15 @@ declare module "@protocol" {
     model: string;
     provider: string;
     stub: boolean;
+    calledUpstream?: boolean;
+    inferenceMode?: string;
   }>;
+  export function receiptDigest(receipt: { body: unknown; signature: string }): Promise<string>;
+  export function simulatedTxHash(receiptSha256: string): Promise<string>;
+  export function compareAnchor(
+    receipt: { body: unknown; signature: string },
+    record: { receiptSha256?: string; txHash?: string; mode?: string } | null,
+  ): Promise<"verified" | "mismatch" | "missing">;
   export function verifyAttestation(
     report: AttestationReport,
     pin: TrustPin,
@@ -94,6 +102,9 @@ type ReceiptBody = {
   promptSha256: string;
   completionSha256: string;
   requestCiphertextSha256: string;
+  calledUpstream?: boolean;
+  inferenceMode?: string;
+  attempted?: string;
 };
 
 type ReceiptEnvelope = {

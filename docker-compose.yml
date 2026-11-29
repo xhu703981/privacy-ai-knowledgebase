@@ -22,6 +22,11 @@ services:
       NEAR_AI_BASE_URL: ${NEAR_AI_BASE_URL:-}
       NEAR_AI_API_KEY: ${NEAR_AI_API_KEY:-}
       NEAR_AI_MODEL: ${NEAR_AI_MODEL:-}
+      NEAR_ATTESTATION_URL: ${NEAR_ATTESTATION_URL:-}
+      MOCK_MODE: ${MOCK_MODE:-}
+      ATTESTATION_URL: ${ATTESTATION_URL:-}
+      ATTESTATION_API_KEY: ${ATTESTATION_API_KEY:-}
+      PHALA_ATTESTATION_URL: ${PHALA_ATTESTATION_URL:-}
       PIN_FILE: /app/trust/pinned-public.json
       CORS_ORIGIN: "*"
     ports:
@@ -51,6 +56,10 @@ services:
       TENANT_NAME: ${TENANT_NAME:-演示企业}
       CORS_ORIGIN: "*"
       USAGE_FILE: /data/usage.json
+      ANCHOR_LEDGER: /data/anchor-ledger.json
+      CHAIN_RPC_URL: ${CHAIN_RPC_URL:-}
+      CHAIN_PRIVATE_KEY: ${CHAIN_PRIVATE_KEY:-}
+      CHAIN_NAME: ${CHAIN_NAME:-base-sepolia}
     ports:
       - "${ROUTER_PORT:-8640}:8640"
     volumes:

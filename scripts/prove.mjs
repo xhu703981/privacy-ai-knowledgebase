@@ -20,6 +20,7 @@ import {
   sha256Hex,
   verifyAttestation,
   verifyReceipt,
+  compareAnchor,
 } from "../shared/protocol.js";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -80,7 +81,10 @@ assert(unauthorized.status === 401, "错误 API Key 返回 401");
 const inner = {
   model: "deepseek-chat",
   messages: [
-    { role: "system", content: `只依据该片段：特殊代号：${canary}。审批人是${approver}。` },
+    {
+      role: "system",
+      content: `你是企业机密助手。\n\n【片段1｜制度｜相关度 1.00】\n特殊代号：${canary}。审批人是${approver}。`,
+    },
     { role: "user", content: "差旅报销的特殊代号和审批人分别是什么？" },
   ],
 };
@@ -122,7 +126,8 @@ const opened = await openSeal({
   aadBytes: ephemeral.publicRaw,
   infoLabel: RESPONSE_INFO,
 });
-assert(opened.content.includes("【本地存根推理 · 未调用外部大模型】"), "回答带有本地存根标签");
+assert(opened.stub === true && opened.calledUpstream === false, "默认路径是演示存根，未调用外部模型");
+assert(!opened.content.includes("本地存根"), "回答不带工程标签");
 assert(opened.content.includes(canary) && opened.content.includes(approver), "飞地解密后看得到片段，客户端也能解开");
 assert(!JSON.stringify({ nonce: data.nonce, ciphertext: data.ciphertext }).includes(canary), "响应密文栏不含代号原文");
 
@@ -131,6 +136,16 @@ const receipt = await verifyReceipt(data.receipt, pin, {
   completionSha256: await sha256Hex(new TextEncoder().encode(opened.content)),
 });
 assert(receipt.ok === true, "零留存回执签名、提问摘要、回答摘要都通过");
+const anchorTx = response.headers.get("x-anchor-tx");
+assert(anchorTx && /^0x[0-9a-f]{64}$/.test(anchorTx), "响应头带有锚定交易哈希");
+const anchorRecord = await (
+  await fetch(`${router}/v1/anchors/${data.receipt.body.receiptId}`, {
+    headers: { Authorization: `Bearer ${apiKey}` },
+  })
+).json();
+assert((await compareAnchor(data.receipt, anchorRecord)) === "verified", "回执摘要与锚定一致");
+const flippedAnchor = { ...anchorRecord, receiptSha256: "ab".repeat(32) };
+assert((await compareAnchor(data.receipt, flippedAnchor)) === "mismatch", "改过的摘要会被判定为不一致");
 
 const routerLog = fs.readFileSync(path.join(root, ".run", "router.log"), "utf8");
 const teeLog = fs.readFileSync(path.join(root, ".run", "tee.log"), "utf8");
@@ -162,37 +177,33 @@ page.on("request", (request) => {
 
 await page.goto(web);
 await page.waitForFunction(
-  () => document.querySelector('[data-testid="lock-status"]')?.getAttribute("data-state") === "verified",
+  () => document.querySelector('[data-testid="security-badge"]')?.getAttribute("data-state") === "verified",
   null,
   { timeout: 15000 },
 );
-await page.screenshot({ path: path.join(evidence, "01-green-lock.png"), fullPage: true });
+await page.screenshot({ path: path.join(evidence, "01-green-lock.png") });
 
-await page.getByTestId("lock-button").click();
-await page.getByTestId("drill-tamper").click();
+await page.route("**/v1/attestation", async (route) => {
+  const upstream = await route.fetch();
+  const json = await upstream.json();
+  const key = String(json.encryptionPublicKey || "");
+  json.encryptionPublicKey = `${key.startsWith("A") ? "B" : "A"}${key.slice(1)}`;
+  await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(json) });
+});
+await page.reload();
 await page.waitForFunction(
-  () => document.querySelector('[data-testid="lock-status"]')?.getAttribute("data-state") === "failed",
+  () => document.querySelector('[data-testid="security-badge"]')?.getAttribute("data-state") === "failed",
 );
-const tamperReason = await page.getByTestId("lock-reason").innerText();
-assert(tamperReason.includes("失败关闭"), `页面篡改演练失败关闭：${tamperReason}`);
+const tamperReason = await page.getByTestId("security-badge").innerText();
+assert(tamperReason.includes("已熔断"), `页面篡改后熔断：${tamperReason}`);
 assert(await page.getByTestId("chat-input").isDisabled(), "篡改后输入框禁用");
-await page.screenshot({ path: path.join(evidence, "02-tampered-attestation.png"), fullPage: true });
-
-await page.getByTestId("reverify").click();
+await page.screenshot({ path: path.join(evidence, "02-tampered-attestation.png") });
+await page.unroute("**/v1/attestation");
+await page.reload();
 await page.waitForFunction(
-  () => document.querySelector('[data-testid="lock-status"]')?.getAttribute("data-state") === "verified",
+  () => document.querySelector('[data-testid="security-badge"]')?.getAttribute("data-state") === "verified",
 );
-await page.getByTestId("drill-wrong-pin").click();
-await page.waitForFunction(
-  () => document.querySelector('[data-testid="lock-status"]')?.getAttribute("data-state") === "failed",
-);
-const wrongReason = await page.getByTestId("lock-reason").innerText();
-assert(wrongReason.includes("失败关闭"), `页面错误信任根失败关闭：${wrongReason}`);
-await page.getByTestId("reverify").click();
-await page.waitForFunction(
-  () => document.querySelector('[data-testid="lock-status"]')?.getAttribute("data-state") === "verified",
-);
-await page.getByRole("button", { name: "关闭" }).click();
+const wrongReason = wrongPinVerdict.reason;
 
 await page.getByTestId("file-input").setInputFiles(path.join(root, "samples", "acme-travel-policy.txt"));
 await page.getByTestId("kb-file").waitFor();
@@ -201,16 +212,19 @@ await page.getByTestId("send-button").click();
 await page.getByTestId("assistant-text").waitFor({ timeout: 20000 });
 
 const answer = await page.getByTestId("assistant-text").innerText();
-const snippet = await page.getByTestId("retrieved-snippet").innerText();
-const preview = await page.getByTestId("request-preview").innerText();
-const receiptState = await page.getByTestId("receipt").getAttribute("data-state");
-await page.screenshot({ path: path.join(evidence, "03-decrypted-answer.png"), fullPage: true });
+const receiptState = await page.getByTestId("receipt-mark").getAttribute("data-state");
+await page.screenshot({ path: path.join(evidence, "03-decrypted-answer.png") });
+await page.getByTestId("receipt-mark").click();
+await page.getByTestId("auditor-drawer").waitFor();
+const snippet = await page.getByTestId("plaintext-compare").innerText();
+const preview = await page.getByTestId("ciphertext-compare").innerText();
+await page.screenshot({ path: path.join(evidence, "04-auditor-drawer.png") });
 
 assert(answer.includes(canary) && answer.includes(approver), "页面解开的回答包含检索到的代号和审批人");
 assert(!answer.includes(distractor), "未命中的食堂段落没有进入加密提示词");
-assert(snippet.includes(canary), "页面展示了将写入密文的命中片段");
-assert(!preview.includes(canary) && !preview.includes(approver) && !preview.includes("差旅报销的特殊代号"), "页面上的请求体预览没有明文");
-assert(receiptState === "verified", "页面回执状态为已验证");
+assert(snippet.includes(canary), "核对抽屉展示了加密前的命中片段");
+assert(!preview.includes(canary) && !preview.includes(approver), "核对抽屉的密文栏没有明文");
+assert(receiptState === "verified", "页面回执标记为已验证");
 assert(networkBodies.length === 1, "浏览器只发出了一次聊天请求");
 const network = networkBodies[0];
 assert(!network.includes(canary) && !network.includes(approver) && !network.includes("差旅报销"), "F12 请求体没有明文");

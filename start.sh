@@ -34,10 +34,11 @@ PORT_ROUTER="${ROUTER_PORT:-8640}"
 PORT_WEB="${FRONTEND_PORT:-4317}"
 export PIN_FILE="${PIN_FILE:-$ROOT/trust/pinned-public.json}"
 export USAGE_FILE="${USAGE_FILE:-$ROOT/data/usage.json}"
+export ANCHOR_LEDGER="${ANCHOR_LEDGER:-$ROOT/data/anchor-ledger.json}"
 export CORS_ORIGIN="${CORS_ORIGIN:-*}"
 export TEE_UPSTREAM="http://127.0.0.1:${PORT_TEE}"
 
-mkdir -p .run data "$(dirname "$USAGE_FILE")"
+mkdir -p .run data "$(dirname "$USAGE_FILE")" "$(dirname "$ANCHOR_LEDGER")"
 
 port_open() {
   node -e '
@@ -76,7 +77,8 @@ fi
 : > .run/router.log
 : > .run/frontend.log
 
-setsid node tee-enclave-mock/src/index.js >> .run/tee.log 2>&1 &
+# 链上私钥只留给盲路由。飞地不需要它。
+setsid env -u CHAIN_PRIVATE_KEY -u CHAIN_RPC_URL node tee-enclave-mock/src/index.js >> .run/tee.log 2>&1 &
 TEE_PID=$!
 echo "$TEE_PID" > .run/tee.pid
 
@@ -93,13 +95,22 @@ setsid env \
   -u NEAR_AI_API_KEY \
   -u NEAR_AI_BASE_URL \
   -u NEAR_AI_MODEL \
+  -u NEAR_ATTESTATION_URL \
+  -u ATTESTATION_URL \
+  -u ATTESTATION_API_KEY \
+  -u PHALA_ATTESTATION_URL \
   -u TEE_PROVIDER \
+  -u MOCK_MODE \
   PORT="$PORT_ROUTER" \
   TEE_UPSTREAM="$TEE_UPSTREAM" \
   DEMO_API_KEY="$DEMO_API_KEY" \
   TENANT_ID="$TENANT_ID" \
   TENANT_NAME="$TENANT_NAME" \
   USAGE_FILE="$USAGE_FILE" \
+  ANCHOR_LEDGER="$ANCHOR_LEDGER" \
+  CHAIN_RPC_URL="${CHAIN_RPC_URL:-}" \
+  CHAIN_PRIVATE_KEY="${CHAIN_PRIVATE_KEY:-}" \
+  CHAIN_NAME="${CHAIN_NAME:-base-sepolia}" \
   CORS_ORIGIN="$CORS_ORIGIN" \
   node blind-router/src/index.js >> .run/router.log 2>&1 &
 ROUTER_PID=$!
@@ -117,6 +128,7 @@ TEE_PORT=$PORT_TEE
 ROUTER_PORT=$PORT_ROUTER
 FRONTEND_PORT=$PORT_WEB
 USAGE_FILE=$USAGE_FILE
+ANCHOR_LEDGER=$ANCHOR_LEDGER
 STARTED_AT=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 EOF
 

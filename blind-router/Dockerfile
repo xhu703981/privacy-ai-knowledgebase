@@ -1,12 +1,16 @@
 FROM node:22-alpine
+# 与仓库目录一致，src/anchor.js 里的 ../../shared 才能解析到同一份摘要函数。
 WORKDIR /app
-COPY blind-router/package.json blind-router/package-lock.json ./
-RUN npm ci --omit=dev
-COPY blind-router/src ./src
+COPY blind-router/package.json blind-router/package-lock.json ./blind-router/
+RUN cd blind-router && npm ci --omit=dev
+COPY blind-router/src ./blind-router/src
+COPY shared ./shared
 RUN mkdir -p /data && chown node:node /data
 ENV NODE_ENV=production
 ENV PORT=8640
 ENV USAGE_FILE=/data/usage.json
+ENV ANCHOR_LEDGER=/data/anchor-ledger.json
+WORKDIR /app/blind-router
 USER node
 EXPOSE 8640
 CMD ["node", "src/index.js"]

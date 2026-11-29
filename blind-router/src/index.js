@@ -14,6 +14,7 @@ import express from "express";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { anchorModeLabel, anchorReceipt, getAnchor } from "./anchor.js";
 
 if (process.env.TEE_KEY_SEED || process.env.TEE_PRIVATE_KEY || process.env.LLM_API_KEY || process.env.PHALA_API_KEY || process.env.NEAR_AI_API_KEY) {
   console.error(
@@ -35,6 +36,9 @@ const TENANT = {
 
 console.log("[BLIND-ROUTER] 启动自检通过：本进程没有飞地私钥，也没有模型 API Key。");
 console.log(`[BLIND-ROUTER] 上游飞地 ${TEE_UPSTREAM} 。本服务不会改密文，也没有解密步骤。`);
+console.log(
+  `[BLIND-ROUTER] 锚定模式 ${anchorModeLabel()}。账本只记录回执摘要。未配置链上私钥时交易哈希是本地模拟，不是广播上链。`,
+);
 
 function hashesEqual(left, right) {
   const a = crypto.createHash("sha256").update(String(left)).digest();
@@ -96,7 +100,10 @@ app.use((req, res, next) => {
   res.setHeader("Access-Control-Allow-Origin", process.env.CORS_ORIGIN || "*");
   res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Request-Id");
   res.setHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
-  res.setHeader("Access-Control-Expose-Headers", "X-Blind-Router, X-Usage-Requests");
+  res.setHeader(
+    "Access-Control-Expose-Headers",
+    "X-Blind-Router, X-Usage-Requests, X-Anchor-Tx, X-Anchor-Mode, X-Anchor-Receipt-Sha256, X-Anchor-Status",
+  );
   if (req.method === "OPTIONS") {
     res.sendStatus(204);
     return;
@@ -132,6 +139,7 @@ app.get("/health", (_req, res) => {
     stream: false,
     upstream: TEE_UPSTREAM,
     plaintextLogged: false,
+    anchor: anchorModeLabel(),
   });
 });
 
@@ -156,6 +164,21 @@ app.get("/v1/usage", (req, res) => {
     ...usage,
     plaintextLogged: false,
   });
+});
+
+app.get("/v1/anchors/:receiptId", (req, res) => {
+  const tenant = requireTenant(req, res);
+  if (!tenant) return;
+  if (!/^[A-Za-z0-9-]{8,80}$/.test(req.params.receiptId)) {
+    res.status(400).json({ error: "bad_id" });
+    return;
+  }
+  const record = getAnchor(req.params.receiptId);
+  if (!record) {
+    res.status(404).json({ error: "not_found" });
+    return;
+  }
+  res.json(record);
 });
 
 app.post("/v1/chat/completions", async (req, res) => {
@@ -251,10 +274,28 @@ app.post("/v1/chat/completions", async (req, res) => {
     `[BLIND-ROUTER][CIPHERTEXT-ONLY] 已原样回传飞地响应 bytes=${responseBytes.length} 累计请求=${usage.requests}。响应体未解密。`,
   );
 
+  let anchor = null;
+  if (upstream.ok) {
+    try {
+      const parsed = JSON.parse(responseBytes.toString("utf8"));
+      if (parsed?.receipt?.body && parsed?.receipt?.signature) {
+        anchor = await anchorReceipt(parsed.receipt);
+      }
+    } catch {
+      console.error("[BLIND-ROUTER][ANCHOR] 锚定跳过。未记录响应正文。");
+    }
+  }
+
   res.status(upstream.status);
   res.setHeader("Content-Type", upstream.headers.get("content-type") || "application/json");
   res.setHeader("X-Blind-Router", "ciphertext-passthrough");
   res.setHeader("X-Usage-Requests", String(usage.requests));
+  if (anchor) {
+    res.setHeader("X-Anchor-Tx", anchor.txHash);
+    res.setHeader("X-Anchor-Mode", anchor.mode);
+    res.setHeader("X-Anchor-Receipt-Sha256", anchor.receiptSha256);
+    res.setHeader("X-Anchor-Status", "anchored");
+  }
   res.send(responseBytes);
 });
 

@@ -271,3 +271,32 @@ export async function verifyReceipt(receipt, pin, expected) {
   }
   return { ok: true, body };
 }
+
+/** 回执的单向摘要。账本和链上只放这 32 字节，不放业务明文，也不放密文。 */
+export async function receiptDigest(receipt) {
+  return sha256Hex(canonicalJson({ body: receipt.body, signature: receipt.signature }));
+}
+
+/**
+ * 离线演示用的模拟交易哈希。
+ * 同一回执摘要永远算出同一个 0x 值，所以能发现账本被改过。它不是一笔真实上链交易。
+ */
+export async function simulatedTxHash(receiptSha256) {
+  const digest = await sha256Hex(`pabr-sim-anchor-v1:${receiptSha256}`);
+  return `0x${digest}`;
+}
+
+/**
+ * 浏览器用本地回执重算摘要，再和锚定记录对比。
+ * 模拟锚定还要能从摘要重新算出交易哈希；对不上就是被改过。
+ */
+export async function compareAnchor(receipt, record) {
+  if (!record || typeof record.receiptSha256 !== "string" || typeof record.txHash !== "string") {
+    return "missing";
+  }
+  const local = await receiptDigest(receipt);
+  if (local !== record.receiptSha256) return "mismatch";
+  if (record.mode === "evm") return "verified";
+  const expected = await simulatedTxHash(local);
+  return record.txHash === expected ? "verified" : "mismatch";
+}

@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
-import { FileUp, ShieldAlert, ShieldCheck, ShieldEllipsis } from "lucide-react";
 import pin from "./trust/pinned-trust.json";
 import {
   b64ToBytes,
+  compareAnchor,
   generateEphemeral,
   openSeal,
   payloadBytes,
@@ -17,17 +17,12 @@ import { chunkText, retrieve } from "@rag";
 import { loadConfig, type PublicConfig } from "./lib/config";
 import { extractPdfText } from "./lib/pdf";
 import { Button } from "./components/ui/button";
-import { Input } from "./components/ui/input";
 import { Textarea } from "./components/ui/textarea";
-import { Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle } from "./components/ui/dialog";
+import { Dialog, DialogClose, DialogDescription, DialogTitle, DrawerContent } from "./components/ui/dialog";
 
 /**
- * 员工工作台。
- *
- * 客户工程走读时看两个点：
- *   1. bootstrap()：页面加载后先核验证书，通过才把 lock 设为 verified。失败则输入框保持禁用。
- *   2. send()：问题和检索片段在浏览器里混合加密，发给盲路由的 messages 是 Base64 密文。
- * 算法本身在 shared/protocol.js，浏览器和飞地用的是同一份。
+ * 给企业负责人看的安全对话。
+ * 问题和检索片段仍在离开页面前混合加密。密码学细节只在核对抽屉里。
  */
 
 type LockState = "verifying" | "verified" | "failed";
@@ -37,106 +32,132 @@ type Doc = {
   chunks: KnowledgeChunk[];
 };
 
-type Usage = {
-  requests: number;
-  ciphertextBytesIn: number;
-  ciphertextBytesOut: number;
-  lastRequestAt: string | null;
-  plaintextLogged: boolean;
+type Audit = {
+  plain: string;
+  ciphertext: string;
+  txHash: string;
+  anchorNote: string;
+  anchorStatus: "verified" | "mismatch" | "missing";
+  inferenceLabel: string;
 };
 
-type Tenant = {
+type UserItem = { id: string; role: "user"; content: string };
+type AssistantItem = {
   id: string;
-  name: string;
-  plan: string;
+  role: "assistant";
+  content?: string;
+  withheld?: boolean;
+  receiptOk?: boolean;
+  audit?: Audit;
+};
+type ChatItem = UserItem | AssistantItem;
+
+type Conversation = {
+  id: string;
+  title: string;
+  items: ChatItem[];
 };
 
-type ChatItem =
-  | { id: string; role: "user"; content: string; snippets: RetrievedChunk[] }
-  | {
-      id: string;
-      role: "assistant";
-      content?: string;
-      withheld?: boolean;
-      provider?: string;
-      stub?: boolean;
-      model?: string;
-      receipt?: { ok: true; body: ReceiptBody } | { ok: false; reason: string };
-      reason?: string;
-    };
+type RemoteAttestation = {
+  status?: string;
+  source?: string;
+  teeType?: string;
+  digest?: string;
+};
 
-const EMPTY_REQUEST = "尚未发送。发送后，这里的 JSON 应与 F12 → Network → chat/completions 的请求体一致，messages 为不可读的 Base64。";
+const SCENARIOS = [
+  {
+    id: "scenario-contract",
+    title: "合同风险排查",
+    detail: "指出付款、违约和保密条款里需要法务看的地方",
+    prompt: "请根据已上传的合同，指出需要法务复核的付款、违约和保密条款。",
+  },
+  {
+    id: "scenario-finance",
+    title: "财务制度问答",
+    detail: "按公司制度回答报销、审批和额度",
+    prompt: "差旅报销的特殊代号和审批人分别是什么？",
+  },
+  {
+    id: "scenario-bid",
+    title: "标书初稿生成",
+    detail: "依据已有材料整理一页响应要点",
+    prompt: "请依据已上传材料，起草一页标书响应要点，先列范围再列承诺。",
+  },
+];
 
-function flipFirstChar(value: string) {
-  const next = value.startsWith("A") ? "B" : "A";
-  return next + value.slice(1);
+function freshConversation(): Conversation {
+  return { id: crypto.randomUUID(), title: "新的安全对话", items: [] };
+}
+
+function inferenceLabel(body: ReceiptBody) {
+  if (body.calledUpstream === true && body.inferenceMode === "phala-redpill") return "已调用 Phala RedPill";
+  if (body.calledUpstream === true && body.inferenceMode === "near-ai") return "已调用 NEAR AI Cloud";
+  if (body.calledUpstream === true) return "已调用外部模型";
+  if (body.attempted) return "外部模型未接通，已回退演示存根";
+  return "演示存根，未调用外部模型";
+}
+
+function attestationLabel(report: AttestationReport | null) {
+  const remote = report?.remoteAttestation as RemoteAttestation | undefined;
+  if (!remote || remote.status === "not-configured") {
+    return "mock-v1 演示证明。这次没有向 Phala 或 NEAR 索取远程报告。";
+  }
+  if (remote.status === "fetched") {
+    const digest = remote.digest ? `，摘要 ${remote.digest.slice(0, 18)}` : "";
+    return `已取回 ${remote.source || "远程"} 证明（${remote.teeType || "remote"}${digest}）。加密通道仍使用演示飞地密钥，没有把远程报告当成验签根。`;
+  }
+  return "远程证明没有取到，已回退 mock-v1。加密通道仍使用演示飞地密钥。";
+}
+
+function anchorStatusText(status: Audit["anchorStatus"] | "none") {
+  if (status === "verified") return "校验通过";
+  if (status === "mismatch") return "校验不一致";
+  if (status === "missing") return "未找到锚定记录";
+  return "尚无锚定记录";
 }
 
 export function App() {
   const [config, setConfig] = useState<PublicConfig | null>(null);
+  const [apiKey, setApiKey] = useState("");
   const [lock, setLock] = useState<LockState>("verifying");
-  const [lockReason, setLockReason] = useState("正在向机密推理节点索取硬件证明与加密公钥。");
   const [report, setReport] = useState<AttestationReport | null>(null);
   const [teePublicKey, setTeePublicKey] = useState("");
-  const [dialogOpen, setDialogOpen] = useState(false);
   const [docs, setDocs] = useState<Doc[]>([]);
   const [kbError, setKbError] = useState("");
-  const [apiKey, setApiKey] = useState("");
-  const [tenant, setTenant] = useState<Tenant | null>(null);
-  const [usage, setUsage] = useState<Usage | null>(null);
-  const [authError, setAuthError] = useState("");
-  const [model, setModel] = useState("deepseek-chat");
+  const [conversations, setConversations] = useState<Conversation[]>(() => [freshConversation()]);
+  const [activeId, setActiveId] = useState(() => "");
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
   const [chatError, setChatError] = useState("");
-  const [items, setItems] = useState<ChatItem[]>([]);
-  const [lastRequest, setLastRequest] = useState(EMPTY_REQUEST);
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [selectedAudit, setSelectedAudit] = useState<Audit | null>(null);
 
   const chunks = useMemo(() => docs.flatMap((doc) => doc.chunks), [docs]);
+  const active = conversations.find((item) => item.id === activeId) ?? conversations[0];
 
-  async function bootstrap(active: PublicConfig) {
+  useEffect(() => {
+    setActiveId((current) => current || conversations[0]?.id || "");
+  }, [conversations]);
+
+  async function bootstrap(activeConfig: PublicConfig) {
     setLock("verifying");
-    setLockReason("正在向机密推理节点索取硬件证明与加密公钥。");
     setTeePublicKey("");
     try {
-      const response = await fetch(`${active.teeUrl}/v1/attestation`, { cache: "no-store" });
-      if (!response.ok) throw new Error(`证明节点返回 ${response.status}`);
+      const response = await fetch(`${activeConfig.teeUrl}/v1/attestation`, { cache: "no-store" });
+      if (!response.ok) throw new Error("证明节点没有响应");
       const attestation = (await response.json()) as AttestationReport;
       setReport(attestation);
       const verdict = await verifyAttestation(attestation, pin);
       if (!verdict.ok) {
         setLock("failed");
-        setLockReason(verdict.reason);
         return;
       }
       setTeePublicKey(verdict.publicKey);
       setLock("verified");
-      setLockReason("硬件证明已通过。提问与检索片段会在离开页面前被加密。");
-    } catch (error) {
+    } catch {
       setLock("failed");
-      setLockReason(error instanceof Error ? error.message : "无法连接证明节点");
     }
-  }
-
-  async function refreshTenant(active: PublicConfig, key: string) {
-    const headers = { Authorization: `Bearer ${key}` };
-    const [tenantRes, usageRes] = await Promise.all([
-      fetch(`${active.routerUrl}/v1/tenants/me`, { headers }),
-      fetch(`${active.routerUrl}/v1/usage`, { headers }),
-    ]);
-    if (tenantRes.status === 401 || usageRes.status === 401) {
-      setTenant(null);
-      setUsage(null);
-      setAuthError("盲路由不接受这把企业 API Key。");
-      return;
-    }
-    if (!tenantRes.ok || !usageRes.ok) {
-      setAuthError("暂时读不到租户或用量。");
-      return;
-    }
-    setAuthError("");
-    setTenant((await tenantRes.json()) as Tenant);
-    setUsage((await usageRes.json()) as Usage);
   }
 
   useEffect(() => {
@@ -147,11 +168,6 @@ export function App() {
       await bootstrap(next);
     })();
   }, []);
-
-  useEffect(() => {
-    if (!config || !apiKey) return;
-    void refreshTenant(config, apiKey);
-  }, [config, apiKey]);
 
   async function onFiles(fileList: FileList | null) {
     if (!fileList?.length) return;
@@ -169,12 +185,12 @@ export function App() {
         const text = isPdf ? await extractPdfText(await file.arrayBuffer()) : await file.text();
         const parts = chunkText(text, file.name);
         if (parts.length === 0) {
-          setKbError(`${file.name} 没有提取到文本。`);
+          setKbError(`${file.name} 没有读出文字。`);
           continue;
         }
         nextDocs.push({ name: file.name, chunks: parts });
-      } catch (error) {
-        setKbError(`${file.name} 解析失败：${error instanceof Error ? error.message : "未知错误"}`);
+      } catch {
+        setKbError(`${file.name} 没有读出来。`);
       }
     }
     if (nextDocs.length) {
@@ -185,28 +201,39 @@ export function App() {
     }
   }
 
-  async function runDrill(kind: "tamper" | "wrong-pin") {
-    if (!report) return;
-    const tamperedReport =
-      kind === "tamper" ? { ...report, encryptionPublicKey: flipFirstChar(String(report.encryptionPublicKey)) } : report;
-    const tamperedPin = kind === "wrong-pin" ? { ...pin, verifyingKey: flipFirstChar(pin.verifyingKey) } : pin;
-    const verdict = await verifyAttestation(tamperedReport, tamperedPin);
-    setReport(tamperedReport);
-    setTeePublicKey("");
-    setLock("failed");
-    setLockReason(verdict.ok ? "演练异常：篡改后竟然通过，聊天已强制关闭。" : `失败关闭：${verdict.reason}`);
+  function startNewChat() {
+    const conversation = freshConversation();
+    setConversations((current) => [conversation, ...current]);
+    setActiveId(conversation.id);
+    setChatError("");
+    setInput("");
   }
 
-  async function send() {
+  function latestAudit() {
+    const items = conversations.find((item) => item.id === activeId)?.items ?? [];
+    for (let index = items.length - 1; index >= 0; index -= 1) {
+      const item = items[index];
+      if (item.role === "assistant" && item.audit) return item.audit;
+    }
+    return null;
+  }
+
+  function openDrawer(audit: Audit | null) {
+    setSelectedAudit(audit);
+    setDrawerOpen(true);
+  }
+
+  async function sendQuestion(question: string) {
     if (!config || lock !== "verified" || !teePublicKey || busy) return;
-    const question = input.trim();
-    if (!question) return;
+    const trimmed = question.trim();
+    if (!trimmed) return;
+    const conversationId = activeId || conversations[0]?.id;
+    if (!conversationId) return;
     setBusy(true);
     setChatError("");
     setInput("");
 
-    // 检索发生在浏览器里。只有命中的片段进入 inner，未命中的段落不离开这台电脑。
-    const snippets = retrieve(question, chunks, 1);
+    const snippets = retrieve(trimmed, chunks, 1);
     const snippetBlock = snippets.length
       ? snippets
           .map(
@@ -216,23 +243,29 @@ export function App() {
           .join("\n\n")
       : "（本次没有检索到私有片段）";
     const inner = {
-      model,
+      model: "deepseek-chat",
       messages: [
         {
           role: "system",
           content: `你是企业机密助手。只能依据下面由浏览器本地检索出的私有片段回答。这些片段会和问题一起加密后才离开浏览器。\n\n${snippetBlock}`,
         },
-        { role: "user", content: question },
+        { role: "user", content: trimmed },
       ],
     };
 
-    setItems((current) => [
-      ...current,
-      { id: crypto.randomUUID(), role: "user", content: question, snippets },
-    ]);
+    setConversations((current) =>
+      current.map((conversation) => {
+        if (conversation.id !== conversationId) return conversation;
+        const title = conversation.items.some((item) => item.role === "user") ? conversation.title : trimmed.slice(0, 18);
+        return {
+          ...conversation,
+          title,
+          items: [...conversation.items, { id: crypto.randomUUID(), role: "user", content: trimmed }],
+        };
+      }),
+    );
 
     try {
-      // 临时密钥对只活在这次请求的内存里。公钥随密文交出，私钥用来解开飞地的回包。
       const ephemeral = await generateEphemeral();
       const sealed = await seal({
         myPrivateKey: ephemeral.privateKey,
@@ -243,17 +276,16 @@ export function App() {
       });
       const requestBody = {
         stream: false as const,
-        model,
+        model: "deepseek-chat",
         ephemeralPublicKey: ephemeral.publicB64,
         nonce: sealed.nonce,
         messages: sealed.ciphertext,
       };
       const raw = JSON.stringify(requestBody);
-      const sensitive = [question, ...snippets.map((snippet) => snippet.text)].filter(Boolean);
+      const sensitive = [trimmed, ...snippets.map((snippet) => snippet.text)].filter(Boolean);
       if (sensitive.some((piece) => raw.includes(piece))) {
-        throw new Error("客户端自检失败：请求体含有明文，已中止发送。");
+        throw new Error("发送已中止。");
       }
-      setLastRequest(JSON.stringify(requestBody, null, 2));
 
       const response = await fetch(`${config.routerUrl}/v1/chat/completions`, {
         method: "POST",
@@ -272,11 +304,10 @@ export function App() {
         receipt?: ReceiptEnvelope;
       };
       if (!response.ok || !data.nonce || !data.ciphertext || !data.receipt) {
-        setChatError(data.message || data.error || `盲路由返回 ${response.status}`);
+        setChatError("这次没有发送成功。请稍后重试。");
         return;
       }
 
-      // 只用核验通过的飞地公钥解密。不采用响应里临时冒出来的公钥。
       const opened = await openSeal({
         myPrivateKey: ephemeral.privateKey,
         theirPublicRaw: b64ToBytes(teePublicKey),
@@ -289,293 +320,258 @@ export function App() {
       const completionSha256 = await sha256Hex(new TextEncoder().encode(opened.content));
       const receipt = await verifyReceipt(data.receipt, pin, { promptSha256, completionSha256 });
       if (!receipt.ok) {
-        setItems((current) => [
-          ...current,
-          {
-            id: crypto.randomUUID(),
-            role: "assistant",
-            withheld: true,
-            reason: receipt.reason,
-            receipt,
-          },
-        ]);
+        setConversations((current) =>
+          current.map((conversation) =>
+            conversation.id === conversationId
+              ? {
+                  ...conversation,
+                  items: [
+                    ...conversation.items,
+                    { id: crypto.randomUUID(), role: "assistant", withheld: true },
+                  ],
+                }
+              : conversation,
+          ),
+        );
         return;
       }
-      setItems((current) => [
-        ...current,
-        {
-          id: crypto.randomUUID(),
-          role: "assistant",
-          content: opened.content,
-          provider: opened.provider,
-          stub: opened.stub,
-          model: opened.model,
-          receipt,
-        },
-      ]);
-      await refreshTenant(config, apiKey.trim());
-    } catch (error) {
-      setChatError(error instanceof Error ? error.message : "发送失败");
+
+      type AnchorRecord = { receiptSha256?: string; txHash?: string; mode?: string; note?: string };
+      let record: AnchorRecord | null = null;
+      try {
+        const anchorRes = await fetch(`${config.routerUrl}/v1/anchors/${receipt.body.receiptId}`, {
+          headers: { Authorization: `Bearer ${apiKey.trim()}` },
+        });
+        if (anchorRes.ok) record = (await anchorRes.json()) as AnchorRecord;
+      } catch {
+        record = null;
+      }
+      const anchorStatus = await compareAnchor(data.receipt, record);
+      const audit: Audit = {
+        plain: [trimmed, ...snippets.map((snippet) => snippet.text)].join("\n\n"),
+        ciphertext: sealed.ciphertext,
+        txHash: record?.txHash || response.headers.get("X-Anchor-Tx") || "—",
+        anchorNote:
+          record?.note ||
+          (record?.mode === "evm"
+            ? "已提交到配置的 EVM 网络，链上数据只有回执摘要"
+            : record?.mode === "simulated-fallback"
+              ? "链上提交失败，已回退本地模拟锚定"
+              : record?.mode === "simulated"
+                ? "本地模拟锚定，未广播上链"
+                : "尚无锚定说明"),
+        anchorStatus,
+        inferenceLabel: inferenceLabel(receipt.body),
+      };
+      setConversations((current) =>
+        current.map((conversation) =>
+          conversation.id === conversationId
+            ? {
+                ...conversation,
+                items: [
+                  ...conversation.items,
+                  {
+                    id: crypto.randomUUID(),
+                    role: "assistant",
+                    content: opened.content,
+                    receiptOk: true,
+                    audit,
+                  },
+                ],
+              }
+            : conversation,
+        ),
+      );
+    } catch {
+      setChatError("这次没有发送成功。请稍后重试。");
     } finally {
       setBusy(false);
     }
   }
 
-  const lockTone =
+  const badgeClass =
     lock === "verified"
-      ? "border-emerald-300/40 bg-emerald-400/15 text-emerald-100"
+      ? "border-[#d5e4d8] bg-[#f3f7f4] text-[#1d6b45]"
       : lock === "failed"
-        ? "border-red-300/40 bg-red-500/15 text-red-100"
-        : "border-amber-200/30 bg-amber-300/10 text-amber-50";
+        ? "border-[#e7c1c1] bg-[#fdf2f2] text-[#8d2d2d]"
+        : "border-[#e6e2d8] bg-white text-[#6f6b62]";
+  const badgeText =
+    lock === "verified"
+      ? "🛡️ 硬件级端到端加密已开启（零留存）"
+      : lock === "failed"
+        ? "⚠️ 安全环境异常·已熔断"
+        : "正在确认安全环境";
+  const shownAudit = selectedAudit;
+  const status = shownAudit ? shownAudit.anchorStatus : "none";
 
   return (
-    <div className="min-h-screen text-ink">
-      <div className="mx-auto grid min-h-screen max-w-7xl lg:grid-cols-[320px_1fr]">
-        <aside className="bg-moss text-paper lg:min-h-screen">
-          <div className="flex h-full flex-col gap-6 px-5 py-6">
-            <div>
-              <p className="font-mono text-[11px] uppercase tracking-[0.22em] text-emerald-200/70">Privacy AI</p>
-              <h1 className="mt-1 text-2xl font-semibold">盲路由工作台</h1>
-              <p className="mt-2 text-sm leading-6 text-white/65">员工问题先在浏览器加密。路由只认租户、只搬密文。</p>
-            </div>
-
-            <button
-              type="button"
-              data-testid="lock-button"
-              aria-label="查看硬件指纹与加密公钥"
-              onClick={() => setDialogOpen(true)}
-              className={`rounded-2xl border px-4 py-4 text-left ${lockTone}`}
-            >
-              <div className="flex items-center gap-3">
-                {lock === "verified" ? (
-                  <ShieldCheck className="h-8 w-8" />
-                ) : lock === "failed" ? (
-                  <ShieldAlert className="h-8 w-8" />
-                ) : (
-                  <ShieldEllipsis className="h-8 w-8" />
-                )}
-                <div>
-                  <p data-testid="lock-status" data-state={lock} className="text-base font-semibold">
-                    {lock === "verified" ? "机密通道已建立" : lock === "failed" ? "核验失败，聊天已关闭" : "正在核验硬件证明"}
-                  </p>
-                  <p className="text-xs text-white/60">点击查看硬件指纹与加密公钥</p>
-                </div>
-              </div>
-            </button>
-            <p data-testid="lock-reason" className="text-xs leading-5 text-white/70">
-              {lockReason}
-            </p>
-
-            <div className="space-y-2">
-              <p className="text-xs uppercase tracking-wider text-white/45">企业租户</p>
-              <p data-testid="tenant-name" className="text-sm">
-                {tenant ? `${tenant.name} · ${tenant.plan}` : "尚未通过路由校验"}
-              </p>
-              <label className="block text-xs text-white/55" htmlFor="api-key">
-                企业 API Key
-              </label>
-              <Input
-                id="api-key"
-                data-testid="api-key"
-                aria-label="企业 API Key"
-                value={apiKey}
-                autoComplete="off"
-                spellCheck={false}
-                onChange={(event) => setApiKey(event.target.value)}
-              />
-              {authError ? (
-                <p data-testid="auth-error" className="text-xs text-red-200">
-                  {authError}
-                </p>
-              ) : null}
-              <p data-testid="usage-requests" className="font-mono text-xs text-emerald-100/80">
-                请求 {usage?.requests ?? 0} · 密文入 {usage?.ciphertextBytesIn ?? 0} B · 出 {usage?.ciphertextBytesOut ?? 0} B
-                {usage?.plaintextLogged === false ? " · 明文日志无" : ""}
-              </p>
-            </div>
-
-            <div className="space-y-3">
-              <div className="flex items-center justify-between">
-                <p className="text-xs uppercase tracking-wider text-white/45">本地知识库</p>
-                <label className="cursor-pointer">
-                  <input
-                    data-testid="file-input"
-                    aria-label="上传知识文件"
-                    className="sr-only"
-                    style={{ position: "absolute", width: 1, height: 1, padding: 0, margin: -1, overflow: "hidden", clip: "rect(0,0,0,0)", whiteSpace: "nowrap", border: 0 }}
-                    type="file"
-                    accept=".txt,.pdf,text/plain,application/pdf"
-                    multiple
-                    onChange={(event) => {
-                      void onFiles(event.target.files);
-                      event.target.value = "";
-                    }}
-                  />
-                  <span className="inline-flex items-center gap-1 rounded-md border border-white/15 px-2 py-1 text-xs">
-                    <FileUp className="h-3.5 w-3.5" />
-                    上传 TXT / PDF
-                  </span>
-                </label>
-              </div>
-              {kbError ? (
-                <p data-testid="kb-error" className="text-xs text-red-200">
-                  {kbError}
-                </p>
-              ) : null}
-              {docs.length === 0 ? (
-                <p data-testid="kb-empty" className="text-sm leading-6 text-white/60">
-                  还没有私有文件。文件只在这台浏览器里切块，命中的片段才会进入密文。
-                </p>
-              ) : (
-                <ul data-testid="kb-list" className="space-y-2">
-                  {docs.map((doc) => (
-                    <li key={doc.name} data-testid="kb-file" className="rounded-lg bg-white/5 px-3 py-2 text-sm">
-                      <div className="flex items-start justify-between gap-2">
-                        <span>
-                          {doc.name}
-                          <span className="mt-1 block font-mono text-[11px] text-white/45">{doc.chunks.length} 段</span>
-                        </span>
-                        <button
-                          type="button"
-                          className="text-xs text-white/50"
-                          aria-label={`移除 ${doc.name}`}
-                          onClick={() => setDocs((current) => current.filter((item) => item.name !== doc.name))}
-                        >
-                          移除
-                        </button>
-                      </div>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </div>
-
-            <p className="mt-auto font-mono text-[11px] leading-5 text-white/40">
-              stream: false
-              <br />
-              路由 {config?.routerUrl ?? "…"}
-              <br />
-              飞地 {config?.teeUrl ?? "…"}
-            </p>
-          </div>
-        </aside>
-
-        <main className="flex min-h-screen flex-col px-4 py-5 sm:px-8">
-          <header className="flex flex-wrap items-end justify-between gap-3 border-b border-mist pb-4">
-            <div>
-              <p className="text-xs uppercase tracking-[0.18em] text-copper">员工工作台</p>
-              <h2 className="text-2xl font-semibold">把问题交给飞地，不交给路由</h2>
-            </div>
-            <label className="text-sm text-ink/70">
-              计费模型标签
-              <select
-                data-testid="model-select"
-                aria-label="计费模型标签"
-                className="ml-2 h-10 rounded-md border border-mist bg-white px-2"
-                value={model}
-                onChange={(event) => setModel(event.target.value)}
+    <div className="flex h-screen flex-col bg-[#f7f6f3] text-[#1f1e1b] md:flex-row">
+      <aside className="flex w-full shrink-0 flex-col border-b border-[#eceae4] bg-[#fbfbfa] px-3 py-3 md:h-full md:w-[208px] md:min-h-0 md:overflow-hidden md:border-b-0 md:border-r md:py-4">
+        <button
+          type="button"
+          data-testid="new-chat"
+          className="flex h-10 w-full items-center justify-center rounded-lg border border-[#e4e1d8] bg-white text-sm hover:bg-[#f7f6f3]"
+          onClick={startNewChat}
+        >
+          + 新建安全对话
+        </button>
+        <ul data-testid="conversation-list" className="mt-3 max-h-28 space-y-1 overflow-auto md:max-h-none md:flex-1">
+          {conversations.map((conversation) => (
+            <li key={conversation.id}>
+              <button
+                type="button"
+                data-testid="conversation-item"
+                aria-current={conversation.id === active?.id ? "page" : undefined}
+                className={`w-full truncate rounded-lg px-2.5 py-2 text-left text-sm ${
+                  conversation.id === active?.id ? "bg-[#f3efe6] text-[#1f1e1b]" : "text-[#5c5952] hover:bg-[#f3f1eb]"
+                }`}
+                onClick={() => {
+                  setActiveId(conversation.id);
+                  setChatError("");
+                }}
               >
-                <option value="deepseek-chat">deepseek-chat</option>
-                <option value="qwen-plus">qwen-plus</option>
-                <option value="local-stub">local-stub</option>
-              </select>
-            </label>
-          </header>
+                {conversation.title}
+              </button>
+            </li>
+          ))}
+        </ul>
+        <div className="mt-3 md:mt-auto">
+          <label className="flex h-10 cursor-pointer items-center justify-center rounded-lg text-sm text-[#3f3d38] hover:bg-[#f3f1eb]">
+            <input
+              data-testid="file-input"
+              aria-label="上传知识文件"
+              className="sr-only"
+              style={{
+                position: "absolute",
+                width: 1,
+                height: 1,
+                padding: 0,
+                margin: -1,
+                overflow: "hidden",
+                clip: "rect(0,0,0,0)",
+                whiteSpace: "nowrap",
+                border: 0,
+              }}
+              type="file"
+              accept=".txt,.pdf,text/plain,application/pdf"
+              multiple
+              onChange={(event) => {
+                void onFiles(event.target.files);
+                event.target.value = "";
+              }}
+            />
+            企业知识库文档上传
+          </label>
+          {kbError ? (
+            <p data-testid="kb-error" className="px-2 text-xs leading-5 text-[#8d2d2d]">
+              {kbError}
+            </p>
+          ) : null}
+          {docs.length === 0 ? (
+            <p data-testid="kb-empty" className="px-2 text-center text-xs text-[#8a867c]">
+              尚未上传
+            </p>
+          ) : (
+            <ul className="mt-1 space-y-1">
+              {docs.map((doc) => (
+                <li key={doc.name} data-testid="kb-file" className="flex items-center justify-between gap-2 px-2 text-xs text-[#5c5952]">
+                  <span className="truncate">{doc.name}</span>
+                  <button
+                    type="button"
+                    className="shrink-0 text-[#8a867c]"
+                    aria-label={`移除 ${doc.name}`}
+                    onClick={() => setDocs((current) => current.filter((item) => item.name !== doc.name))}
+                  >
+                    移除
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      </aside>
 
-          <section aria-label="对话" className="mt-5 flex-1 space-y-4">
-            {items.length === 0 ? (
-              <div className="rounded-2xl border border-dashed border-mist bg-white/70 px-5 py-8 text-sm leading-7 text-ink/70">
-                核验通过后，上传一份制度或笔记，再提问。浏览器会先检索相关段落，然后把问题和段落一起加密。盲路由看到的 messages 不是这段中文。
+      <main className="flex min-h-0 min-w-0 flex-1 flex-col">
+        <header className="flex h-16 shrink-0 items-center justify-end px-4 sm:px-6">
+          <button
+            type="button"
+            data-testid="security-badge"
+            data-state={lock}
+            className={`max-w-full rounded-full border px-3.5 py-1.5 text-left text-sm ${badgeClass}`}
+            onClick={() => openDrawer(latestAudit())}
+          >
+            {badgeText}
+          </button>
+        </header>
+
+        <section aria-label="对话" className="flex min-h-0 flex-1 flex-col overflow-auto">
+          {active && active.items.length === 0 ? (
+            <div className="mx-auto flex w-full max-w-[760px] flex-1 flex-col justify-center px-6 pb-8">
+              <h1 className="text-[28px] font-medium tracking-tight">今天想处理哪件事</h1>
+              <p className="mt-2 text-sm text-[#6f6b62]">选一个场景，或直接在下面输入。文件只留在这台电脑上。</p>
+              <div className="mt-8 grid gap-3 sm:grid-cols-3">
+                {SCENARIOS.map((scenario) => (
+                  <button
+                    key={scenario.id}
+                    type="button"
+                    data-testid={scenario.id}
+                    aria-label={scenario.title}
+                    disabled={lock !== "verified" || busy}
+                    className="rounded-2xl border border-[#eceae4] bg-white px-4 py-4 text-left hover:border-[#ddd8cc] disabled:cursor-not-allowed disabled:opacity-50"
+                    onClick={() => void sendQuestion(scenario.prompt)}
+                  >
+                    <span className="block text-[15px]">{scenario.title}</span>
+                    <span className="mt-1 block text-xs leading-5 text-[#6f6b62]">{scenario.detail}</span>
+                  </button>
+                ))}
               </div>
-            ) : null}
-            {items.map((item) =>
-              item.role === "user" ? (
-                <article key={item.id} className="ml-auto max-w-3xl rounded-2xl bg-moss px-4 py-3 text-paper shadow-card">
-                  <p className="text-xs text-emerald-200/70">你 · 本地明文，尚未离开浏览器时的样子</p>
-                  <p data-testid="user-message" className="mt-1 whitespace-pre-wrap text-sm leading-6">
-                    {item.content}
-                  </p>
-                  {item.snippets.length ? (
-                    <div className="mt-3 space-y-2">
-                      {item.snippets.map((snippet) => (
-                        <p
-                          key={snippet.id}
-                          data-testid="retrieved-snippet"
-                          className="rounded-lg bg-white/10 px-3 py-2 text-xs leading-5 text-white/80"
-                        >
-                          将写入密文的片段 · {snippet.source} · 相关度 {snippet.score.toFixed(2)}
-                          <span className="mt-1 block text-white/90">{snippet.text}</span>
-                        </p>
-                      ))}
-                    </div>
-                  ) : (
-                    <p className="mt-2 text-xs text-white/50">这次没有命中本地片段，密文里只有问题。</p>
-                  )}
-                </article>
-              ) : (
-                <article key={item.id} data-testid="assistant-message" className="max-w-3xl rounded-2xl bg-white px-4 py-3 shadow-card">
-                  <p className="text-xs text-ink/45">
-                    飞地回答
-                    {item.stub ? " · 本地存根" : ""}
-                    {item.provider ? ` · ${item.provider}` : ""}
-                  </p>
-                  {item.withheld ? (
-                    <p data-testid="answer-withheld" className="mt-2 text-sm text-[#8d2d2d]">
-                      回执未通过，回答已扣下。{item.reason}
-                    </p>
-                  ) : (
-                    <p data-testid="assistant-text" className="mt-2 whitespace-pre-wrap text-sm leading-6">
+            </div>
+          ) : (
+            <div className="mx-auto flex w-full max-w-[720px] flex-1 flex-col gap-6 px-6 py-4">
+              {active?.items.map((item) =>
+                item.role === "user" ? (
+                  <div key={item.id} className="flex justify-end">
+                    <p data-testid="user-message" className="max-w-[80%] whitespace-pre-wrap rounded-2xl bg-[#f3efe6] px-4 py-3 text-[15px] leading-7">
                       {item.content}
                     </p>
-                  )}
-                  {item.receipt ? (
-                    <div
-                      data-testid="receipt"
-                      data-state={item.receipt.ok ? "verified" : "failed"}
-                      className="mt-3 rounded-xl bg-paper px-3 py-3 text-xs leading-5"
-                    >
-                      <p className="font-medium text-ink">
-                        {item.receipt.ok ? "零留存回执已验证" : "零留存回执验证失败"}
+                  </div>
+                ) : (
+                  <div key={item.id} data-testid="assistant-message" className="max-w-[640px]">
+                    {item.withheld ? (
+                      <p data-testid="answer-withheld" className="text-[15px] leading-7 text-[#8d2d2d]">
+                        这条回答没有通过验签，已不展示。
                       </p>
-                      {item.receipt.ok ? (
-                        <>
-                          <p data-testid="receipt-id" className="font-mono">
-                            {item.receipt.body.receiptId}
-                          </p>
-                          <p>zeroRetention: true · plaintextPersisted: false · stream: false</p>
-                          <p className="break-all font-mono text-[11px] text-ink/60">prompt {item.receipt.body.promptSha256}</p>
-                          <p className="break-all font-mono text-[11px] text-ink/60">
-                            completion {item.receipt.body.completionSha256}
-                          </p>
-                        </>
-                      ) : (
-                        <p>{item.receipt.reason}</p>
-                      )}
-                    </div>
-                  ) : null}
-                </article>
-              ),
-            )}
-          </section>
+                    ) : (
+                      <p data-testid="assistant-text" className="whitespace-pre-wrap text-[15px] leading-7">
+                        {item.content}
+                      </p>
+                    )}
+                    {item.receiptOk ? (
+                      <button
+                        type="button"
+                        data-testid="receipt-mark"
+                        data-state="verified"
+                        className="mt-2 text-xs text-[#8a867c] hover:text-[#1f1e1b]"
+                        onClick={() => openDrawer(item.audit ?? null)}
+                      >
+                        [已通过防窃听验签]
+                      </button>
+                    ) : null}
+                  </div>
+                ),
+              )}
+            </div>
+          )}
+        </section>
 
-          <section className="mt-4">
-            <p className="mb-2 text-xs font-medium uppercase tracking-wider text-ink/45">发往盲路由的请求体</p>
-            <pre
-              data-testid="request-preview"
-              aria-label="最近一次发往盲路由的请求体"
-              className="max-h-40 overflow-auto rounded-xl bg-[#101815] p-3 font-mono text-[11px] leading-5 text-emerald-100"
-            >
-              {lastRequest}
-            </pre>
-          </section>
-
-          <form
-            className="mt-4"
-            onSubmit={(event) => {
-              event.preventDefault();
-              void send();
-            }}
-          >
+        <form
+          className="shrink-0 px-4 pb-5 sm:px-6"
+          onSubmit={(event) => {
+            event.preventDefault();
+            void sendQuestion(input);
+          }}
+        >
+          <div className="mx-auto max-w-[720px] rounded-2xl border border-[#e6e2d8] bg-white px-4 py-3">
             {chatError ? (
               <p data-testid="chat-error" className="mb-2 text-sm text-[#8d2d2d]">
                 {chatError}
@@ -584,89 +580,102 @@ export function App() {
             <Textarea
               data-testid="chat-input"
               aria-label="问题"
-              placeholder={lock === "verified" ? "输入问题。Enter 发送，Shift + Enter 换行。" : "通道未建立，暂时不能提问。"}
-              disabled={lock !== "verified" || busy}
+              placeholder={lock === "verified" ? "输入问题，发送前会在这台电脑上加密" : "安全环境未就绪，已暂停发送"}
+              disabled={lock !== "verified"}
               value={input}
+              className="min-h-[52px] resize-none border-0 bg-transparent px-0 py-1 shadow-none focus:border-transparent"
               onChange={(event) => setInput(event.target.value)}
               onKeyDown={(event) => {
                 if (event.key === "Enter" && !event.shiftKey) {
                   event.preventDefault();
-                  void send();
+                  void sendQuestion(input);
                 }
               }}
             />
-            <div className="mt-3 flex items-center justify-between gap-3">
-              <p className="text-xs text-ink/50">整包加密，stream: false。F12 里不应搜到你的问题原文。</p>
-              <Button data-testid="send-button" aria-label="发送" type="submit" disabled={lock !== "verified" || busy || !input.trim()}>
-                {busy ? "正在加密…" : "发送"}
+            <div className="mt-1 flex justify-end">
+              <Button
+                data-testid="send-button"
+                aria-label="发送"
+                type="submit"
+                disabled={lock !== "verified" || busy || !input.trim()}
+                className="disabled:bg-[#eceae4] disabled:text-[#8a867c] disabled:opacity-100"
+              >
+                {busy ? "发送中" : "发送"}
               </Button>
             </div>
-          </form>
-        </main>
-      </div>
+          </div>
+        </form>
+      </main>
 
-      <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
-        <DialogContent data-testid="attestation-dialog">
-          <DialogTitle>硬件指纹与加密公钥</DialogTitle>
-          <DialogDescription>
-            绿锁只在签名、测量值和 reportData 全部对上内置信任根之后点亮。证明结构是 mock TDX，quote 字段留给真实 DCAP 或 Phala 报告。
-          </DialogDescription>
-          <dl className="mt-4 space-y-3 text-sm">
-            <div>
-              <dt className="text-xs text-ink/50">硬件指纹</dt>
-              <dd data-testid="hardware-fingerprint" className="break-all font-mono text-xs">
+      <Dialog open={drawerOpen} onOpenChange={setDrawerOpen}>
+        <DrawerContent data-testid="auditor-drawer">
+          <DialogTitle>安全核对</DialogTitle>
+          <DialogDescription>给信息部门看的核对页。业务对话里只保留回答。</DialogDescription>
+
+          <div className="mt-6 space-y-5 text-sm leading-6">
+            <section>
+              <h2 className="text-xs tracking-wide text-[#8a867c]">明文与密文</h2>
+              <div className="mt-2 grid gap-3">
+                <div>
+                  <p className="text-xs text-[#8a867c]">加密前</p>
+                  <p data-testid="plaintext-compare" className="mt-1 whitespace-pre-wrap rounded-xl bg-[#f7f6f3] px-3 py-3 text-[13px] leading-6">
+                    {shownAudit?.plain || "还没有发送过加密问题。"}
+                  </p>
+                </div>
+                <div>
+                  <p className="text-xs text-[#8a867c]">离开这台电脑的内容</p>
+                  <p data-testid="ciphertext-compare" className="mt-1 break-all rounded-xl bg-[#f7f6f3] px-3 py-3 font-mono text-[12px] leading-5 text-[#3f3d38]">
+                    {shownAudit
+                      ? `${shownAudit.ciphertext.slice(0, 96)}… 共 ${shownAudit.ciphertext.length} 个字符`
+                      : "—"}
+                  </p>
+                </div>
+              </div>
+            </section>
+
+            <section>
+              <h2 className="text-xs tracking-wide text-[#8a867c]">硬件指纹</h2>
+              <p data-testid="hardware-fingerprint" className="mt-2 break-all font-mono text-[12px] leading-5">
                 {report?.hardwareFingerprint || "尚无"}
-              </dd>
-            </div>
-            <div>
-              <dt className="text-xs text-ink/50">加密公钥 X25519</dt>
-              <dd data-testid="encryption-public-key" className="break-all font-mono text-xs">
-                {String(report?.encryptionPublicKey || teePublicKey || "尚无")}
-              </dd>
-            </div>
-            <div>
-              <dt className="text-xs text-ink/50">MRENCLAVE / MRSIGNER</dt>
-              <dd className="break-all font-mono text-xs">
-                {report?.mrEnclave || "—"}
-                <br />
-                {report?.mrSigner || "—"}
-              </dd>
-            </div>
-            <div>
-              <dt className="text-xs text-ink/50">签发 / 过期</dt>
-              <dd className="font-mono text-xs">
-                {report ? `${String(report.issuedAt)} → ${String(report.expiresAt)}` : "—"}
-              </dd>
-            </div>
-          </dl>
-          <div className="mt-5 flex flex-wrap gap-2">
-            <Button
-              data-testid="reverify"
-              aria-label="重新核验"
-              onClick={() => {
-                if (config) void bootstrap(config);
-              }}
-            >
-              重新核验
-            </Button>
-            <Button data-testid="drill-tamper" aria-label="演练篡改证明" variant="danger" onClick={() => void runDrill("tamper")}>
-              演练篡改证明
-            </Button>
-            <Button
-              data-testid="drill-wrong-pin"
-              aria-label="演练错误信任根"
-              variant="outline"
-              onClick={() => void runDrill("wrong-pin")}
-            >
-              演练错误信任根
-            </Button>
+              </p>
+              <p className="mt-2 text-[13px] leading-6 text-[#3f3d38]">{attestationLabel(report)}</p>
+              <p className="text-[13px] text-[#3f3d38]">
+                {lock === "verified" ? "加密公钥已核对，与出厂信任根一致。" : "加密公钥与信任根不一致，通道已关闭。"}
+              </p>
+            </section>
+
+            <section>
+              <h2 className="text-xs tracking-wide text-[#8a867c]">锚定交易</h2>
+              <p data-testid="anchor-tx" className="mt-2 break-all font-mono text-[12px] leading-5">
+                {shownAudit?.txHash || "—"}
+              </p>
+              <p
+                data-testid="anchor-status"
+                className={`mt-1 text-[13px] ${status === "verified" ? "text-[#1d6b45]" : status === "mismatch" ? "text-[#8d2d2d]" : "text-[#6f6b62]"}`}
+              >
+                {anchorStatusText(status)}
+              </p>
+              <p data-testid="anchor-mode" className="text-[13px] text-[#6f6b62]">
+                {shownAudit?.anchorNote || "尚无锚定记录"}
+              </p>
+            </section>
+
+            <section>
+              <h2 className="text-xs tracking-wide text-[#8a867c]">推理来源</h2>
+              <p data-testid="inference-source" className="mt-1 text-[13px]">
+                {shownAudit?.inferenceLabel || "—"}
+              </p>
+            </section>
+          </div>
+
+          <div className="mt-6">
             <DialogClose asChild>
               <Button variant="outline" aria-label="关闭">
                 关闭
               </Button>
             </DialogClose>
           </div>
-        </DialogContent>
+        </DrawerContent>
       </Dialog>
     </div>
   );

@@ -1,0 +1,65 @@
+/**
+ * 远程证明只作为附加状态。
+ * 加密公钥和 quote.format 仍是钉扎的 mock-v1，这样绿盾不会因为供应商接口波动而熄灭。
+ * 取不到、没配置，都明确标成回退，不把演示证明说成 Phala 或 NEAR 的真实调用。
+ */
+import crypto from "node:crypto";
+import { mockModeEnabled } from "./mode.js";
+
+export function remoteAttestationTarget() {
+  if (mockModeEnabled() === true) return null;
+  if (process.env.ATTESTATION_URL) {
+    return {
+      url: process.env.ATTESTATION_URL,
+      key: process.env.ATTESTATION_API_KEY || process.env.PHALA_API_KEY || process.env.NEAR_AI_API_KEY || "",
+      source: "configured",
+    };
+  }
+  const provider = (process.env.TEE_PROVIDER || "").toLowerCase();
+  if (provider === "phala-redpill" && process.env.PHALA_API_KEY) {
+    const base = (process.env.PHALA_BASE_URL || "https://api.redpill.ai/v1").replace(/\/$/, "");
+    return {
+      url: process.env.PHALA_ATTESTATION_URL || `${base}/aci/attestation`,
+      key: process.env.PHALA_API_KEY,
+      source: "phala-redpill",
+    };
+  }
+  if ((provider === "near-ai" || provider === "near") && process.env.NEAR_ATTESTATION_URL && process.env.NEAR_AI_API_KEY) {
+    return {
+      url: process.env.NEAR_ATTESTATION_URL,
+      key: process.env.NEAR_AI_API_KEY,
+      source: "near-ai",
+    };
+  }
+  return null;
+}
+
+export async function fetchRemoteAttestation() {
+  const target = remoteAttestationTarget();
+  if (!target) {
+    return { status: "not-configured", source: "mock-v1" };
+  }
+  const nonce = crypto.randomBytes(32).toString("hex");
+  const joiner = target.url.includes("?") ? "&" : "?";
+  const full = target.url.includes("nonce=") ? target.url : `${target.url}${joiner}nonce=${nonce}`;
+  try {
+    const headers = { Accept: "application/json" };
+    if (target.key) headers.Authorization = `Bearer ${target.key}`;
+    const response = await fetch(full, { headers, signal: AbortSignal.timeout(4000) });
+    if (!response.ok) {
+      console.warn(`[TEE][ATTESTATION] 远程证明返回 HTTP ${response.status}，回退 mock-v1。未记录响应体。`);
+      return { status: "fallback", source: "mock-v1", reason: "remote-http" };
+    }
+    const report = await response.json();
+    const digest =
+      typeof report?.workload_keyset_digest === "string" ? report.workload_keyset_digest.slice(0, 128) : "";
+    const teeType = String(report?.attestation?.tee_type || report?.tee_type || "remote").slice(0, 64);
+    console.log(
+      `[TEE][ATTESTATION] 已取回远程证明 source=${target.source} tee=${teeType}。加密通道仍使用演示飞地密钥，未把远程报告当作验签根。`,
+    );
+    return { status: "fetched", source: target.source, teeType, digest, nonce };
+  } catch {
+    console.warn("[TEE][ATTESTATION] 远程证明不可用，回退 mock-v1。");
+    return { status: "fallback", source: "mock-v1", reason: "remote-unavailable" };
+  }
+}

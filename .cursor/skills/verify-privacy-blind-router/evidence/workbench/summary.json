@@ -1,0 +1,22 @@
+{
+  "feature": "commercial-workbench",
+  "badgeVerified": true,
+  "badgeFused": true,
+  "question": "差旅报销的特殊代号和审批人分别是什么？",
+  "receiptState": "verified",
+  "messagesIsString": true,
+  "stream": false,
+  "ciphertextPrefix": "19USe9TW3yTGdYO/Y+Hxb6VnjeQ9qOzP/wwhYzEw0azNBCB9",
+  "answerHasCanary": true,
+  "routerLogHasCanary": false,
+  "anchorTx": "0x00a3838c8423a56c4edded0e019f7a608eae92ad200a3897a833dd403f4f4db1",
+  "anchorStatus": "verified",
+  "anchorMismatchDetected": true,
+  "unauthorizedStatus": 401,
+  "fallback": [
+    "MOCK_MODE=true with a key set: calledUpstream=false",
+    "phala-redpill without credentials: stub fallback, attempted=phala-redpill",
+    "near-ai without base URL or key: stub fallback, attempted=near-ai",
+    "ATTESTATION_URL to a closed port: status=fallback, not fetched"
+  ]
+}

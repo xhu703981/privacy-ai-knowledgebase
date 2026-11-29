@@ -1,11 +1,11 @@
 ---
 name: verify-privacy-blind-router
-description: Drive the Privacy AI Blind Router employee workbench at http://127.0.0.1:4317 and prove the blind router only sees ciphertext. Use when changing the chat UI, green-lock attestation, local TXT/PDF retrieval, signed receipt, tenant auth, or the router/TEE passthrough.
+description: Drive the Privacy AI Blind Router commercial workbench at http://127.0.0.1:4317 and prove the green shield, fail-closed fuse, ciphertext-only router log, and receipt anchor. Use when changing the chat UI, security badge, auditor drawer, local retrieval, signed receipt, chain anchor, MOCK_MODE, or the router/TEE passthrough.
 ---
 
 # Verify Privacy AI Blind Router
 
-The primary surface is the employee workbench, a Vite React app. The blind router (`:8640`) and tee-enclave-mock (`:8641`) are the services it calls. This skill launches the local Node stack from `./start.sh`, not Docker Compose. Compose uses the same ports; do not start it for a verification run.
+The primary surface is the commercial workbench, a Vite React app. The blind router (`:8640`) and tee-enclave-mock (`:8641`) are the services it calls. This skill launches the local Node stack from `./start.sh`, not Docker Compose. Compose uses the same ports; do not start it for a verification run.
 
 Only one instance can bind 4317, 8640, and 8641. If something else already owns them, stop and report that. Do not kill by process name, and do not `docker compose down` unless this run started Compose.
 
@@ -28,7 +28,7 @@ Ready means all three respond, not merely that a process exists:
 - `curl -sf http://127.0.0.1:4317/` returns HTML containing `盲路由工作台`
 - `.run/router.log` contains `启动自检通过：本进程没有飞地私钥`
 
-The demo API key is `sk-demo-blind-router`. No `LLM_API_KEY` is required. The enclave answers with the labeled local stub. Default seed is `privacy-ai-blind-router-demo-v1`; the workbench pins `trust/pinned-public.json`.
+The demo API key is `sk-demo-blind-router`. It is not shown on the workbench. No `LLM_API_KEY` is required. The enclave answers with the business-Chinese stub. Default seed is `privacy-ai-blind-router-demo-v1`; the workbench pins `trust/pinned-public.json`.
 
 Teardown of processes this launch started is `./scripts/stop.sh` or the cleanup helper below. That does not delete evidence.
 
@@ -44,42 +44,40 @@ Doctor is read-only. It checks that the PIDs in `.run/instance.env` are alive, t
 
 ## Drive
 
-Use Playwright against the real workbench. Stable handles are `data-testid` and the accessible names below. Do not click by coordinates.
+Use Playwright against the real workbench. Stable handles are `data-testid` and the accessible names below. Do not click by coordinates. There is no tamper button on the workbench. Fail-closed is proven by altering the live attestation response before the page verifies it.
 
 ```bash
 node .cursor/skills/verify-privacy-blind-router/scripts/drive-e2ee.mjs
 ```
 
-That helper drives the mapped feature `e2ee-chat` only. Other features in `features/` have their own steps; do not claim them verified because this one passed.
+The helper covers the commercial path in one run:
+
+1. Adapter fallback: `MOCK_MODE=true` does not call upstream; Phala and NEAR without credentials fall back to the stub; a dead attestation URL is `fallback`, not `fetched`.
+2. The security badge is green and the question box is enabled. After the attestation public key is altered, the badge is red and the question box is disabled.
+3. `samples/acme-travel-policy.txt` is uploaded and 「财务制度问答」 is sent. `青岚-7741` is in the answer and absent from the router log and the POST body.
+4. The auditor drawer shows a `0x` anchor hash and `校验通过`. A flipped receipt hash is reported as a mismatch by `compareAnchor`.
 
 Preconditions the helper assumes:
 
 - Doctor would pass against `http://127.0.0.1:4317`
-- The API key field still has the default `sk-demo-blind-router`
-- No knowledge file is required for `e2ee-chat`
-
-The helper opens the workbench, waits until `[data-testid="lock-status"]` is `data-state="verified"`, types `验证密文通道的口令是青岚-7741吗？` into `[data-testid="chat-input"]`, clicks `[data-testid="send-button"]` (accessible name `发送`), and waits for `[data-testid="assistant-text"]`.
-
-It fails the run if any of these are false:
-
-- the assistant text contains `青岚-7741` and `本地存根`
-- `[data-testid="receipt"]` is `data-state="verified"`
-- the captured `POST http://127.0.0.1:8640/v1/chat/completions` body has `stream: false`, `messages` as a string, and does not contain `青岚`
-- `.run/router.log` contains `[BLIND-ROUTER][CIPHERTEXT-ONLY]` and the ciphertext prefix, and does not contain `青岚`
+- `public/config.json` still sends `sk-demo-blind-router`
+- No chain private key is required. The default anchor is simulated.
 
 ## Evidence
 
-Write proof under `.cursor/skills/verify-privacy-blind-router/evidence/e2ee-chat/`. The drive helper creates that directory and writes:
+Write proof under `.cursor/skills/verify-privacy-blind-router/evidence/workbench/`. The drive helper creates that directory and writes:
 
-- `e2ee-after.png` — workbench after the decrypted answer and the ciphertext preview are on screen
-- `e2ee.aria.txt` — Playwright ARIA snapshot of `main` after the answer
+- `idle.png` — two columns, scenario cards, green badge
+- `fused.png` — red badge after the attestation public key is altered
+- `answer.png` — bubbles, green badge, and the receipt mark only
+- `drawer.png` — auditor drawer with plaintext, ciphertext, fingerprint, and tx hash
+- `answer.aria.txt` and `drawer.aria.txt`
 - `browser-network-request.json` — the exact POST body the browser sent
-- `router-log-excerpt.txt` — ciphertext log lines copied from `.run/router.log`
-- `summary.json` — pass flags for the canary, receipt state, and ciphertext prefix
+- `router-log-excerpt.txt` — ciphertext and anchor lines from `.run/router.log`
+- `fallback.txt` — adapter and remote-attestation fallback results, with no secrets
+- `summary.json` — pass flags for the shield, canary, and anchor
 
-Capture the action and the result: the network body is the action leaving the browser, the assistant text plus receipt state are the result, and the router log is the side effect. The local stub is the production default when `LLM_API_KEY` is unset; it is not a test-only endpoint. Do not point the workbench at a fake router.
-
-Cleanup must not delete this directory.
+Cleanup must not delete this directory. Older evidence under `evidence/e2ee-chat/` is left in place.
 
 ## Cleanup
 
@@ -94,7 +92,7 @@ If launch failed after starting processes, run cleanup before the next attempt s
 ## Helpers
 
 - `.cursor/skills/verify-privacy-blind-router/scripts/doctor.sh` — read-only readiness check. Invoke as `.cursor/skills/verify-privacy-blind-router/scripts/doctor.sh` from the repo root.
-- `.cursor/skills/verify-privacy-blind-router/scripts/drive-e2ee.mjs` — Playwright drive of `e2ee-chat`. Invoke as `node .cursor/skills/verify-privacy-blind-router/scripts/drive-e2ee.mjs` from the repo root.
+- `.cursor/skills/verify-privacy-blind-router/scripts/drive-e2ee.mjs` — Playwright drive of the commercial workbench. Invoke as `node .cursor/skills/verify-privacy-blind-router/scripts/drive-e2ee.mjs` from the repo root.
 - `.cursor/skills/verify-privacy-blind-router/scripts/cleanup.sh` — stop the recorded instance. Invoke as `.cursor/skills/verify-privacy-blind-router/scripts/cleanup.sh` from the repo root.
 
 Feature map: `features/README.md`.

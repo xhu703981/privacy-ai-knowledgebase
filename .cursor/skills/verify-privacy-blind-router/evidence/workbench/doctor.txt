@@ -1,0 +1,1 @@
+doctor: ok workbench=http://127.0.0.1:4317 router-pid=14086 usage=/agent/repos/tmp-604f5497bf1e9016/.run/verify-usage.json

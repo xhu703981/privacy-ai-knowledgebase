@@ -1,33 +1,38 @@
-# Signed receipt
+# Signed receipt and chain anchor
 
-Each enclave response carries an Ed25519 zero-retention receipt. The workbench checks the signature against the pinned verifying key and checks that the prompt and completion hashes match what it encrypted and decrypted. A bad receipt hides the answer.
+Each enclave response carries an Ed25519 zero-retention receipt. The workbench checks the signature against the pinned verifying key and checks that the prompt and completion hashes match what it encrypted and decrypted. A bad receipt hides the answer. After a good receipt, the router stores a SHA-256 of that receipt and the drawer shows the anchor.
 
 ## Sub-features
 
-- `receipt-show` renders the receipt id and the zero-retention flags under the answer.
-- `receipt-bind` rejects a receipt whose prompt hash is not the hash of this request.
+- `receipt-mark` renders `[已通过防窃听验签]` under the answer only when verification succeeded.
 - `receipt-withhold` shows `[data-testid="answer-withheld"]` instead of the answer text when verification fails.
+- `anchor-show` shows the tx hash, `校验通过`, and the simulated-anchor label in the auditor drawer.
+- `anchor-mismatch` reports `mismatch` when the stored receipt hash is not the hash of the receipt the browser verified.
 
 ## How to get to it (user POV)
 
-- Send any question after the green lock is on, the same way as encrypted chat.
-- Read the block under the answer titled `零留存回执已验证`.
+- Send a question after the green capsule is on, the same way as encrypted chat.
+- Read `[已通过防窃听验签]` under the answer.
+- Click that mark, or click the capsule, to open 「安全核对」.
 
 ## Driving it with Playwright
 
 Preconditions:
 
 - Doctor passes.
-- The lock is `data-state="verified"`.
-- `e2ee-chat` is the path that produces a receipt. Run that send first, or repeat its question.
+- The badge is `data-state="verified"`.
+- No `CHAIN_PRIVATE_KEY` is set, so the anchor mode is simulated.
 
-- **Verify the visible receipt.** After Send, `[data-testid="receipt"]` is `data-state="verified"`. Its text contains `zeroRetention: true`, `plaintextPersisted: false`, and `stream: false`. `[data-testid="receipt-id"]` is a non-empty id.
-- **Bind it to this call.** The receipt in the JSON response verifies with `trust/pinned-public.json`. `promptSha256` equals the SHA-256 of the canonical plaintext that was sealed, and `completionSha256` equals the SHA-256 of `[data-testid="assistant-text"]` only after the local stub's full text is what was decrypted. Compare hashes in code with `shared/protocol.js` `verifyReceipt`; do not reimplement signing.
-- **Proof.** Screenshot the receipt block. Save the response receipt object beside the screenshot. The answer text must still be visible, which is what `data-state="verified"` allows.
+- **Verify the visible mark.** After the finance scenario send, `[data-testid="receipt-mark"]` is `data-state="verified"` and its text is `[已通过防窃听验签]`. The answer text is still visible.
+- **Open the drawer.** Click `[data-testid="receipt-mark"]`. `[data-testid="auditor-drawer"]` is visible. `[data-testid="hardware-fingerprint"]` is 64 hex characters. `[data-testid="anchor-tx"]` matches `0x` plus 64 hex characters. `[data-testid="anchor-status"]` contains `校验通过`. `[data-testid="anchor-mode"]` contains `模拟`. `[data-testid="inference-source"]` contains `演示存根`.
+- **Bind the anchor.** `GET /v1/anchors/:receiptId` with the demo bearer returns the same tx hash. `compareAnchor` from `shared/protocol.js` returns `verified` for that record and `mismatch` when `receiptSha256` is replaced with a different 64-hex string.
+- **Read the ledger.** The anchor ledger file does not contain `青岚` and does not contain the ciphertext prefix.
+- **Proof.** Save `drawer.png` and `drawer.aria.txt`. The router excerpt includes an `[ANCHOR]` line whose `tx=` matches the drawer.
 
 ## Gotchas
 
-- The router does not check the receipt. A log line on the router is not receipt proof.
-- The stub answer is longer than the user's question. Hash the decrypted `content` string, not the on-screen heading.
-- There is no UI control that forges a receipt. Do not add one. Signature failure is covered by `verifyReceipt` against a flipped signature in a Node check; the page path for this feature is the honest success path.
+- The conversation does not print `zeroRetention: true`. Those flags stay inside the signed receipt. The mark is the employee-facing signal.
+- The router does not check the receipt signature. A ciphertext log line is not receipt proof. The anchor line is proof that a hash was stored, not that the signature was checked.
+- The default `0x` value is a simulated hash. `anchor-mode` must say it was not broadcast. Do not describe it as a Base Sepolia transaction unless `anchor-mode` says the EVM submit succeeded.
+- There is no UI control that forges a receipt. Do not add one. The mismatch check is `compareAnchor` against a flipped hash.
 - `answer-withheld` appearing on the happy-path question is a failure, not an alternate success.

@@ -1,39 +1,36 @@
-# Green lock attestation
+# Green shield attestation
 
-The workbench fetches the enclave attestation on load and lights the green shield only after the signature, measurements, fingerprint, and report data match the pinned trust root. A tampered report or a wrong verifying key keeps chat disabled.
+The workbench fetches the enclave attestation on load and lights the capsule only after the signature, measurements, fingerprint, and report data match the pinned trust root. A tampered report keeps chat disabled.
 
 ## Sub-features
 
-- `lock-boot` shows `正在核验硬件证明` and a disabled question box until verification finishes.
-- `lock-pass` shows `机密通道已建立` and enables the question box.
-- `lock-inspect` opens the hardware fingerprint and X25519 public key.
-- `lock-tamper` turns the shield red and disables chat when the report's encryption key is altered.
-- `lock-wrong-pin` does the same when verification uses a verifying key that is not the pin.
-- `lock-reverify` restores the green shield from a fresh attestation.
+- `badge-boot` shows `正在确认安全环境` and a disabled question box until verification finishes.
+- `badge-pass` shows `🛡️ 硬件级端到端加密已开启（零留存）` and enables the question box.
+- `badge-fuse` turns the capsule to `⚠️ 安全环境异常·已熔断` and disables the question box when `encryptionPublicKey` in the attestation response is altered.
+- `badge-recover` restores the green capsule after a reload that receives the unaltered attestation.
 
 ## How to get to it (user POV)
 
-- Open `http://127.0.0.1:4317/`. The shield is the button named `查看硬件指纹与加密公钥`.
-- Choose that button to open the dialog `硬件指纹与加密公钥`.
-- Choose `演练篡改证明`, `演练错误信任根`, or `重新核验` inside the dialog.
+- Open `http://127.0.0.1:4317/`. The capsule is the button `[data-testid="security-badge"]` at the top right of the conversation.
+- There is no tamper control on the page. A failed proof is what the employee sees if the report does not match the built-in trust root.
+- Click the capsule to open the auditor drawer. That does not change the badge state.
 
 ## Driving it with Playwright
 
 Preconditions:
 
 - Doctor passes.
-- No earlier drill in this page load has left the lock failed. Reload the page if it has.
+- Do not intercept `/v1/attestation` on the first load.
 
-- **Wait for the green shield.** Open the workbench. Wait until `[data-testid="lock-status"]` has `data-state="verified"` and its text is `机密通道已建立`. `[data-testid="chat-input"]` is enabled.
-- **Open the fingerprint.** Click `[data-testid="lock-button"]`. The dialog `[data-testid="attestation-dialog"]` shows `[data-testid="hardware-fingerprint"]` as 64 hex characters and `[data-testid="encryption-public-key"]` as the Base64 key from `trust/pinned-public.json` field `encryptionPublicKey`.
-- **Tamper.** Click `[data-testid="drill-tamper"]` (accessible name `演练篡改证明`). `[data-testid="lock-status"]` becomes `data-state="failed"`. `[data-testid="lock-reason"]` contains `失败关闭`. `[data-testid="chat-input"]` is disabled and `[data-testid="send-button"]` is disabled.
-- **Recover.** Click `[data-testid="reverify"]` (accessible name `重新核验`). The status returns to `data-state="verified"`.
-- **Wrong trust root.** Click `[data-testid="drill-wrong-pin"]` (accessible name `演练错误信任根`). The status is `failed` again and the question box is disabled.
-- **Proof.** Screenshot the failed dialog and record `lock-reason`. Reload, wait for `verified`, and screenshot the green shield. Both images stay in the evidence directory.
+- **Wait for the green capsule.** Open the workbench. Wait until `[data-testid="security-badge"]` has `data-state="verified"` and its text contains `硬件级端到端加密已开启`. `[data-testid="chat-input"]` is enabled. `[data-testid="scenario-finance"]` is enabled.
+- **Tamper the live report.** `page.route` `**/v1/attestation`, flip the first character of `encryptionPublicKey`, then reload. Wait until the badge `data-state` is `failed` and the text contains `已熔断`. `[data-testid="chat-input"]` is disabled. `[data-testid="send-button"]` is disabled. `[data-testid="scenario-finance"]` is disabled.
+- **Recover.** `page.unroute` that pattern and reload. The badge returns to `data-state="verified"` and the question box is enabled.
+- **Proof.** Screenshot the green idle workbench before the route, and the red capsule after the reload. Both images stay in the evidence directory.
 
 ## Gotchas
 
-- The shield is not green on first paint. Waiting only for the button to exist is not a pass.
-- `重新核验` must run against the live enclave. Do not mark a pass from the in-memory report left behind by a drill.
-- Changing `TEE_KEY_SEED` without regenerating `trust/pinned-public.json` fails closed the same way as the wrong-pin drill. That is the expected result, not a broken enclave.
-- Closing the dialog does not undo a failed drill. Chat stays disabled until `重新核验` succeeds.
+- The capsule is not green on first paint. Waiting only for the button to exist is not a pass.
+- Do not add a tamper button back onto the workbench. The fuse is the real verifier rejecting a modified attestation.
+- Changing `TEE_KEY_SEED` without regenerating `trust/pinned-public.json` fails closed the same way. That is the expected result, not a broken enclave.
+- Opening the auditor drawer does not undo a failed verification. Chat stays disabled until a later load receives a report the pin accepts.
+- A remote attestation field on the report does not replace `quote.format`. The format stays `mock-v1`. Flipping that format fails closed.
