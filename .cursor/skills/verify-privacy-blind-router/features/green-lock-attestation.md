@@ -34,3 +34,4 @@ Preconditions:
 - Changing `TEE_KEY_SEED` without regenerating `trust/pinned-public.json` fails closed the same way. That is the expected result, not a broken enclave.
 - Opening the auditor drawer does not undo a failed verification. Chat stays disabled until a later load receives a report the pin accepts.
 - A remote attestation field on the report does not replace `quote.format`. The format stays `mock-v1`. Flipping that format fails closed.
+- `TEE_PROVIDER=chutes` does not use this pinned key. Do not “repair” a Chutes fuse by falling back to `/v1/attestation`. That path is covered by `chutes-tee.md`.

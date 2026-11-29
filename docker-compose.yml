@@ -2,7 +2,7 @@ name: privacy-ai-blind-router
 
 # 一键演示：前端工作台 + 盲路由 + 模拟飞地。
 # 浏览器使用宿主机端口。容器之间由盲路由用服务名访问飞地。
-# 盲路由的 environment 故意不包含 TEE_KEY_SEED、LLM_API_KEY、PHALA_API_KEY、NEAR_AI_API_KEY。
+# 盲路由的 environment 故意不包含 TEE_KEY_SEED、LLM_API_KEY、PHALA_API_KEY、NEAR_AI_API_KEY、CHUTES_API_KEY。
 
 services:
   tee-enclave-mock:
@@ -27,6 +27,12 @@ services:
       ATTESTATION_URL: ${ATTESTATION_URL:-}
       ATTESTATION_API_KEY: ${ATTESTATION_API_KEY:-}
       PHALA_ATTESTATION_URL: ${PHALA_ATTESTATION_URL:-}
+      CHUTES_API_KEY: ${CHUTES_API_KEY:-}
+      CHUTES_KEY_DIR: ${CHUTES_KEY_DIR:-}
+      CHUTES_MODEL: ${CHUTES_MODEL:-}
+      CHUTES_CHUTE_ID: ${CHUTES_CHUTE_ID:-}
+      CHUTES_API_BASE: ${CHUTES_API_BASE:-https://api.chutes.ai}
+      CHUTES_MODELS_BASE: ${CHUTES_MODELS_BASE:-https://llm.chutes.ai}
       PIN_FILE: /app/trust/pinned-public.json
       CORS_ORIGIN: "*"
     ports:

@@ -12,7 +12,9 @@ import fs from "node:fs";
 import crypto from "node:crypto";
 import { loadKeys } from "./keys.js";
 import { complete } from "./adapters/inference.js";
-import { resolveInferenceMode } from "./mode.js";
+import { isChutesProvider, resolveChannel, resolveInferenceMode } from "./mode.js";
+import { chutesKeyConfigured } from "./chutes/key.js";
+import { invokeChutesCiphertext, verifyChutesChannel } from "./chutes/session.js";
 import { fetchRemoteAttestation } from "./remote-attestation.js";
 import {
   importX25519PrivatePkcs8,
@@ -74,11 +76,17 @@ if (probeOpen.probe !== "boot") {
   process.exit(1);
 }
 console.log("[TEE] 启动自检通过：X25519 + HKDF-SHA256 + AES-256-GCM 往返成功。探测明文未写入日志。");
-console.log(`[TEE] 加密公钥 ${keys.encryptionPublicKey}`);
-console.log(`[TEE] 硬件指纹 ${keys.hardwareFingerprint}`);
+const bootChannel = resolveChannel();
+if (bootChannel.channel === "chutes") {
+  console.log("[TEE][CHUTES] 当前是 Chutes 通道。演示飞地公钥不用于加密，/v1/inference 拒绝解密。");
+  console.log(`[TEE][CHUTES] model=${bootChannel.model} keyConfigured=${chutesKeyConfigured()} 密钥内容不写日志`);
+} else {
+  console.log(`[TEE] 加密公钥 ${keys.encryptionPublicKey}`);
+  console.log(`[TEE] 硬件指纹 ${keys.hardwareFingerprint}`);
+}
 const bootMode = resolveInferenceMode();
 console.log(
-  `[TEE] MOCK_MODE=${process.env.MOCK_MODE ?? "(unset)"} 推理=${bootMode.kind} provider=${bootMode.provider}（私钥不出本进程）`,
+  `[TEE] MOCK_MODE=${process.env.MOCK_MODE ?? "(unset)"} channel=${bootChannel.channel} 推理=${bootChannel.channel === "chutes" ? "chutes" : bootMode.kind} provider=${bootChannel.provider}`,
 );
 
 let remoteAttestationPromise;
@@ -165,25 +173,68 @@ app.get("/health", (_req, res) => {
     stream: false,
     holdsPrivateKey: true,
     mockMode: process.env.MOCK_MODE ?? null,
-    inference: resolveInferenceMode().kind,
+    channel: resolveChannel().channel,
+    inference: isChutesProvider() ? "chutes" : resolveInferenceMode().kind,
     publicKeyOnlyAt: "/v1/attestation",
   });
 });
 
+app.get("/v1/channel", (_req, res) => {
+  const channel = resolveChannel();
+  res.json({
+    provider: channel.provider,
+    channel: channel.channel,
+    model: channel.channel === "chutes" ? channel.model : "",
+    chuteId: "",
+    keyConfigured: channel.channel === "chutes" ? chutesKeyConfigured() : false,
+    stream: false,
+  });
+});
+
 app.get("/v1/attestation", async (_req, res) => {
+  if (isChutesProvider()) {
+    res.status(409).json({
+      error: "chutes_channel",
+      message: "Chutes 模式不提供演示飞地公钥",
+    });
+    return;
+  }
   res.json(await buildAttestation());
 });
 
 app.get("/v1/adapter", (_req, res) => {
   res.json({
-    active: resolveInferenceMode(),
+    active: isChutesProvider() ? resolveChannel() : resolveInferenceMode(),
     mockMode: process.env.MOCK_MODE ?? null,
-    implemented: ["mock", "openai-compatible", "phala-redpill", "near-ai"],
-    note: "MOCK_MODE=true 强制演示存根。真实适配器缺配置或调用失败时回退存根，并在回执里标明 calledUpstream=false。",
+    implemented: ["mock", "openai-compatible", "phala-redpill", "near-ai", "chutes"],
+    note: "MOCK_MODE=true 强制演示存根，但不覆盖 TEE_PROVIDER=chutes。Chutes 证明失败不会退回演示公钥。其他真实适配器缺配置或调用失败时回退存根，并在回执里标明 calledUpstream=false。",
   });
 });
 
+app.post("/v1/chutes/verify", async (req, res) => {
+  if (!isChutesProvider()) {
+    res.status(409).json({ error: "chutes_disabled" });
+    return;
+  }
+  const result = await verifyChutesChannel(req.body?.attestationNonce);
+  res.status(result.http).json(result.body);
+});
+
+app.post("/v1/chutes/invoke", async (req, res) => {
+  if (!isChutesProvider()) {
+    res.status(409).json({ error: "chutes_disabled" });
+    return;
+  }
+  const result = await invokeChutesCiphertext(req.body || {});
+  res.status(result.http).json(result.body);
+});
+
 app.post("/v1/inference", async (req, res) => {
+  if (isChutesProvider()) {
+    console.error("[TEE][CHUTES] 拒绝 /v1/inference。本进程不解密用户请求。");
+    res.status(409).json({ error: "chutes_channel", message: "Chutes 模式不在本进程解密用户请求" });
+    return;
+  }
   const body = req.body || {};
   if (body.stream !== false) {
     res.status(400).json({ error: "stream_must_be_false", message: "v1 只接受整包请求，stream 必须为 false" });

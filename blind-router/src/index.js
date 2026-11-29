@@ -14,11 +14,24 @@ import express from "express";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { anchorModeLabel, anchorReceipt, getAnchor } from "./anchor.js";
+import { anchorCiphertextForward, anchorModeLabel, anchorReceipt, getAnchor } from "./anchor.js";
 
-if (process.env.TEE_KEY_SEED || process.env.TEE_PRIVATE_KEY || process.env.LLM_API_KEY || process.env.PHALA_API_KEY || process.env.NEAR_AI_API_KEY) {
+const forbiddenNames = [
+  "TEE_KEY_SEED",
+  "TEE_PRIVATE_KEY",
+  "LLM_API_KEY",
+  "PHALA_API_KEY",
+  "NEAR_AI_API_KEY",
+  "CHUTES_API_KEY",
+  "CHUTES_KEY",
+  "CHUTES_API_TOKEN",
+  "CHUTES_KEY_DIR",
+];
+const forbiddenPresent = forbiddenNames.filter((name) => String(process.env[name] || "").trim());
+const leakedKey = Object.entries(process.env).find(([, value]) => typeof value === "string" && value.includes("cpk_"));
+if (forbiddenPresent.length > 0 || leakedKey) {
   console.error(
-    "[BLIND-ROUTER][REFUSE] 环境里出现了 TEE_KEY_SEED / TEE_PRIVATE_KEY / LLM_API_KEY / PHALA_API_KEY / NEAR_AI_API_KEY。盲路由拒绝持有解密材料或模型密钥，进程退出。",
+    "[BLIND-ROUTER][REFUSE] 环境里出现了飞地私钥、模型密钥或 Chutes 密钥。盲路由拒绝持有这些材料，进程退出。",
   );
   process.exit(1);
 }
@@ -181,11 +194,114 @@ app.get("/v1/anchors/:receiptId", (req, res) => {
   res.json(record);
 });
 
+function idOk(value) {
+  return typeof value === "string" && /^[0-9a-fA-F-]{8,80}$/.test(value);
+}
+
+async function forwardChutes(req, res, tenant, body) {
+  const allowed = new Set(["stream", "provider", "chuteId", "instanceId", "ciphertext", "e2ePath"]);
+  const unexpected = Object.keys(body).filter((key) => !allowed.has(key));
+  if (unexpected.length > 0 || body.stream !== false || body.provider !== "chutes" || body.e2ePath !== "/v1/chat/completions") {
+    res.status(400).json({ error: "unexpected_field", message: "Chutes 报文只接受已加密字段" });
+    return;
+  }
+  if (!idOk(body.chuteId) || !idOk(body.instanceId)) {
+    res.status(400).json({ error: "bad_instance" });
+    return;
+  }
+  const ciphertext = typeof body.ciphertext === "string" ? body.ciphertext.replace(/\s/g, "") : "";
+  if (!/^[A-Za-z0-9+/=]+$/.test(ciphertext) || ciphertext.length < 1488) {
+    res.status(400).json({ error: "ciphertext_required" });
+    return;
+  }
+  const serialized = JSON.stringify(body);
+  if (/[\u4e00-\u9fff]/.test(serialized) || /"role"\s*:/.test(serialized) || /"content"\s*:/.test(serialized) || /"messages"\s*:/.test(serialized)) {
+    console.error("[BLIND-ROUTER][REJECT] Chutes 报文含有明文或消息字段，拒绝转发。");
+    res.status(400).json({ error: "plaintext_rejected" });
+    return;
+  }
+
+  const requestId = req.get("x-request-id") || crypto.randomUUID();
+  const ciphertextSha = crypto.createHash("sha256").update(ciphertext).digest("hex");
+  const head = ciphertext.slice(0, 48);
+  console.log("======== 盲路由演示日志 / BLIND COURIER ========");
+  console.log("[BLIND-ROUTER][CIPHERTEXT-ONLY] 我收到的是 Chutes E2EE 密文。我没有私钥，不能也不打算解密。");
+  console.log(
+    `[BLIND-ROUTER][CIPHERTEXT-ONLY] tenant=${tenant.id} requestId=${requestId} provider=chutes instance=${body.instanceId} bytes=${ciphertext.length} sha256=${ciphertextSha} head=${head}…`,
+  );
+  console.log("[BLIND-ROUTER][CIPHERTEXT-ONLY] 若上一行 head 能被读成中文问题或文档原文，则本演示失败。");
+  console.log("==============================================");
+
+  let upstream;
+  try {
+    upstream = await fetch(new URL("/v1/chutes/invoke", TEE_UPSTREAM), {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-Tenant-Id": tenant.id,
+        "X-Request-Id": requestId,
+      },
+      body: req.rawBody,
+    });
+  } catch (error) {
+    console.error(`[BLIND-ROUTER] 上游飞地不可达：${error.message}`);
+    res.status(502).json({ error: "upstream_unreachable" });
+    return;
+  }
+
+  const responseBytes = Buffer.from(await upstream.arrayBuffer());
+  const usage = recordForward(ciphertext.length, responseBytes.length);
+  console.log(
+    `[BLIND-ROUTER][CIPHERTEXT-ONLY] 已原样回传 Chutes 响应 bytes=${responseBytes.length} 累计请求=${usage.requests}。响应体未解密。`,
+  );
+
+  let anchor = null;
+  if (upstream.ok) {
+    try {
+      const parsed = JSON.parse(responseBytes.toString("utf8"));
+      if (
+        parsed?.provider === "chutes" &&
+        parsed.instanceId === body.instanceId &&
+        parsed.chuteId === body.chuteId &&
+        typeof parsed.ciphertext === "string" &&
+        typeof parsed.forwardId === "string" &&
+        /^[A-Za-z0-9-]{8,80}$/.test(parsed.forwardId)
+      ) {
+        anchor = await anchorCiphertextForward({
+          forwardId: parsed.forwardId,
+          requestCiphertext: ciphertext,
+          responseCiphertext: parsed.ciphertext,
+          instanceId: parsed.instanceId,
+          chuteId: parsed.chuteId,
+        });
+      }
+    } catch {
+      console.error("[BLIND-ROUTER][ANCHOR] 锚定跳过。未记录响应正文。");
+    }
+  }
+
+  res.status(upstream.status);
+  res.setHeader("Content-Type", upstream.headers.get("content-type") || "application/json");
+  res.setHeader("X-Blind-Router", "ciphertext-passthrough");
+  res.setHeader("X-Usage-Requests", String(usage.requests));
+  if (anchor) {
+    res.setHeader("X-Anchor-Tx", anchor.txHash);
+    res.setHeader("X-Anchor-Mode", anchor.mode);
+    res.setHeader("X-Anchor-Receipt-Sha256", anchor.receiptSha256);
+    res.setHeader("X-Anchor-Status", "anchored");
+  }
+  res.send(responseBytes);
+}
+
 app.post("/v1/chat/completions", async (req, res) => {
   const tenant = requireTenant(req, res);
   if (!tenant) return;
 
   const body = req.body || {};
+  if (body.provider === "chutes") {
+    await forwardChutes(req, res, tenant, body);
+    return;
+  }
   // v1 没有流。缺省也不放行，避免客户端悄悄改回 OpenAI 的默认流式。
   if (body.stream !== false) {
     res.status(400).json({

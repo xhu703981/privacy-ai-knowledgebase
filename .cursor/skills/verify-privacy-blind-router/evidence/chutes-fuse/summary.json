@@ -1,0 +1,12 @@
+{
+  "feature": "chutes-fail-closed",
+  "badgeFused": true,
+  "bindingMismatchFused": true,
+  "chatPosts": 0,
+  "attestationFetches": 0,
+  "liveInference": false,
+  "dcapExecuted": false,
+  "gpuExecuted": false,
+  "greenShieldFromFixture": false,
+  "stream": false
+}

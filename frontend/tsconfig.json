@@ -19,7 +19,9 @@
     "baseUrl": ".",
     "paths": {
       "@protocol": ["../shared/protocol.js"],
-      "@rag": ["../shared/rag.js"]
+      "@rag": ["../shared/rag.js"],
+      "@chutes-bind": ["../shared/chutes-bind.js"],
+      "@chutes-e2ee": ["../shared/chutes-e2ee.js"]
     },
     "types": ["vite/client"]
   },

@@ -14,5 +14,9 @@
   },
   "devDependencies": {
     "playwright": "^1.49.1"
+  },
+  "dependencies": {
+    "@noble/ciphers": "^1.3.0",
+    "@noble/post-quantum": "^0.5.1"
   }
 }

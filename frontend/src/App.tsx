@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import pin from "./trust/pinned-trust.json";
 import {
   b64ToBytes,
+  bytesToB64,
   compareAnchor,
   generateEphemeral,
   openSeal,
@@ -13,6 +14,9 @@ import {
   verifyAttestation,
   verifyReceipt,
 } from "@protocol";
+import { chutesForwardRecord, compareChutesAnchor } from "@chutes-bind";
+import { buildE2eeRequest, decryptE2eeResponse, e2eeCompletionText } from "@chutes-e2ee";
+import { assessChutesVerify, type ChutesSession, type ChutesVerifyWire, type ChutesView } from "./chutes/verify";
 import { chunkText, retrieve } from "@rag";
 import { loadConfig, type PublicConfig } from "./lib/config";
 import { extractPdfText } from "./lib/pdf";
@@ -123,6 +127,9 @@ export function App() {
   const [lock, setLock] = useState<LockState>("verifying");
   const [report, setReport] = useState<AttestationReport | null>(null);
   const [teePublicKey, setTeePublicKey] = useState("");
+  const [channelMode, setChannelMode] = useState<"enclave" | "chutes">("enclave");
+  const [chutesSession, setChutesSession] = useState<ChutesSession | null>(null);
+  const [chutesView, setChutesView] = useState<ChutesView | null>(null);
   const [docs, setDocs] = useState<Doc[]>([]);
   const [kbError, setKbError] = useState("");
   const [conversations, setConversations] = useState<Conversation[]>(() => [freshConversation()]);
@@ -140,21 +147,60 @@ export function App() {
     setActiveId((current) => current || conversations[0]?.id || "");
   }, [conversations]);
 
+  const chutesFallback: ChutesView = {
+    fingerprint: "尚未建立。当前是 Chutes 模式，没有改用演示飞地密钥。",
+    detail: "证明没有完成。",
+    claim: "密码学证明未通过。形状正确的证据不是 DCAP 通过。",
+    inference: "Chutes 模式已打开，Intel TDX 与 NVIDIA 证明没有完成，没有调用模型。",
+    passed: false,
+  };
+
+  async function bootstrapMock(activeConfig: PublicConfig) {
+    const response = await fetch(`${activeConfig.teeUrl}/v1/attestation`, { cache: "no-store" });
+    if (!response.ok) throw new Error("证明节点没有响应");
+    const attestation = (await response.json()) as AttestationReport;
+    setReport(attestation);
+    const verdict = await verifyAttestation(attestation, pin);
+    if (!verdict.ok) {
+      setLock("failed");
+      return;
+    }
+    setTeePublicKey(verdict.publicKey);
+    setLock("verified");
+  }
+
+  async function bootstrapChutes(activeConfig: PublicConfig) {
+    const nonce = [...crypto.getRandomValues(new Uint8Array(32))].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+    const response = await fetch(`${activeConfig.teeUrl}/v1/chutes/verify`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      cache: "no-store",
+      body: JSON.stringify({ attestationNonce: nonce }),
+    });
+    const body = (await response.json()) as ChutesVerifyWire;
+    const assessed = await assessChutesVerify(nonce, body);
+    setChutesView(assessed.view);
+    setChutesSession(assessed.session);
+    setLock(assessed.accepted ? "verified" : "failed");
+  }
+
   async function bootstrap(activeConfig: PublicConfig) {
     setLock("verifying");
     setTeePublicKey("");
+    setReport(null);
+    setChutesSession(null);
+    setChutesView(null);
+    setChannelMode("enclave");
     try {
-      const response = await fetch(`${activeConfig.teeUrl}/v1/attestation`, { cache: "no-store" });
-      if (!response.ok) throw new Error("证明节点没有响应");
-      const attestation = (await response.json()) as AttestationReport;
-      setReport(attestation);
-      const verdict = await verifyAttestation(attestation, pin);
-      if (!verdict.ok) {
-        setLock("failed");
+      const channelRes = await fetch(`${activeConfig.teeUrl}/v1/channel`, { cache: "no-store" });
+      if (!channelRes.ok) throw new Error("通道没有响应");
+      const channel = (await channelRes.json()) as { channel?: string; provider?: string };
+      if (channel.channel === "chutes" || channel.provider === "chutes") {
+        setChannelMode("chutes");
+        await bootstrapChutes(activeConfig);
         return;
       }
-      setTeePublicKey(verdict.publicKey);
-      setLock("verified");
+      await bootstrapMock(activeConfig);
     } catch {
       setLock("failed");
     }
@@ -223,8 +269,165 @@ export function App() {
     setDrawerOpen(true);
   }
 
+  async function sendChutes(question: string) {
+    if (!config || !chutesSession || lock !== "verified" || busy) return;
+    const trimmed = question.trim();
+    if (!trimmed) return;
+    const conversationId = activeId || conversations[0]?.id;
+    if (!conversationId) return;
+    const session = chutesSession;
+    setBusy(true);
+    setChatError("");
+    setInput("");
+
+    const snippets = retrieve(trimmed, chunks, 1);
+    const snippetBlock = snippets.length
+      ? snippets
+          .map(
+            (snippet, index) =>
+              `【片段${index + 1}｜${snippet.source}｜相关度 ${snippet.score.toFixed(2)}】\n${snippet.text}`,
+          )
+          .join("\n\n")
+      : "（本次没有检索到私有片段）";
+    const inner = {
+      model: session.model,
+      stream: false as const,
+      messages: [
+        {
+          role: "system",
+          content: `你是企业机密助手。只能依据下面由浏览器本地检索出的私有片段回答。这些片段会和问题一起加密后才离开浏览器。\n\n${snippetBlock}`,
+        },
+        { role: "user", content: trimmed },
+      ],
+    };
+    setConversations((current) =>
+      current.map((conversation) => {
+        if (conversation.id !== conversationId) return conversation;
+        const title = conversation.items.some((item) => item.role === "user") ? conversation.title : trimmed.slice(0, 18);
+        return {
+          ...conversation,
+          title,
+          items: [...conversation.items, { id: crypto.randomUUID(), role: "user", content: trimmed }],
+        };
+      }),
+    );
+
+    try {
+      const sealed = await buildE2eeRequest(session.e2ePubkeyB64, inner);
+      const ciphertext = bytesToB64(sealed.blob);
+      const requestBody = {
+        stream: false as const,
+        provider: "chutes" as const,
+        chuteId: session.chuteId,
+        instanceId: session.instanceId,
+        ciphertext,
+        e2ePath: "/v1/chat/completions",
+      };
+      const raw = JSON.stringify(requestBody);
+      const sensitive = [trimmed, ...snippets.map((snippet) => snippet.text)].filter(Boolean);
+      if (sensitive.some((piece) => raw.includes(piece))) throw new Error("发送已中止。");
+
+      const response = await fetch(`${config.routerUrl}/v1/chat/completions`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${apiKey.trim()}`,
+          "X-Request-Id": crypto.randomUUID(),
+        },
+        body: raw,
+      });
+      if (response.status === 409 || response.status === 503) {
+        setChutesSession(null);
+        setChutesView({
+          ...chutesFallback,
+          detail: "这次转发时实例已经不在可验证列表里，或 8641 没有密钥。没有改用演示飞地密钥。",
+          inference: "Chutes 实例已失效，没有调用模型，也没有改用演示飞地密钥。",
+        });
+        setLock("failed");
+        setChatError("这次没有发送成功。请稍后重试。");
+        return;
+      }
+      const data = (await response.json()) as {
+        provider?: string;
+        instanceId?: string;
+        chuteId?: string;
+        ciphertext?: string;
+        forwardId?: string;
+      };
+      if (
+        !response.ok ||
+        data.provider !== "chutes" ||
+        data.instanceId !== session.instanceId ||
+        data.chuteId !== session.chuteId ||
+        typeof data.ciphertext !== "string" ||
+        typeof data.forwardId !== "string"
+      ) {
+        setChatError("这次没有发送成功。请稍后重试。");
+        return;
+      }
+      const opened = await decryptE2eeResponse(b64ToBytes(data.ciphertext), sealed.responseSecretKey);
+      const content = e2eeCompletionText(opened);
+      const requestSha256 = await sha256Hex(ciphertext);
+      const responseSha256 = await sha256Hex(data.ciphertext);
+      const record = chutesForwardRecord({
+        forwardId: data.forwardId,
+        requestSha256,
+        responseSha256,
+        instanceId: session.instanceId,
+        chuteId: session.chuteId,
+      });
+      type AnchorRecord = { receiptSha256?: string; txHash?: string; mode?: string; note?: string };
+      let stored: AnchorRecord | null = null;
+      try {
+        const anchorRes = await fetch(`${config.routerUrl}/v1/anchors/${data.forwardId}`, {
+          headers: { Authorization: `Bearer ${apiKey.trim()}` },
+        });
+        if (anchorRes.ok) stored = (await anchorRes.json()) as AnchorRecord;
+      } catch {
+        stored = null;
+      }
+      const anchorStatus = await compareChutesAnchor(record, stored);
+      const audit: Audit = {
+        plain: [trimmed, ...snippets.map((snippet) => snippet.text)].join("\n\n"),
+        ciphertext,
+        txHash: stored?.txHash || response.headers.get("X-Anchor-Tx") || "—",
+        anchorNote: stored?.note || "只锚定密文摘要，不是对明文的签名回执",
+        anchorStatus,
+        inferenceLabel: `Chutes · ${session.model} · 实例 ${session.instanceId} · Intel TDX DCAP UpToDate · NVIDIA GPU 已通过`,
+      };
+      setConversations((current) =>
+        current.map((conversation) =>
+          conversation.id === conversationId
+            ? {
+                ...conversation,
+                items: [
+                  ...conversation.items,
+                  {
+                    id: crypto.randomUUID(),
+                    role: "assistant",
+                    content: content || "模型没有返回文字。",
+                    receiptOk: true,
+                    audit,
+                  },
+                ],
+              }
+            : conversation,
+        ),
+      );
+    } catch {
+      setChatError("这次没有发送成功。请稍后重试。");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function sendQuestion(question: string) {
-    if (!config || lock !== "verified" || !teePublicKey || busy) return;
+    if (!config || lock !== "verified" || busy) return;
+    if (channelMode === "chutes") {
+      await sendChutes(question);
+      return;
+    }
+    if (!teePublicKey) return;
     const trimmed = question.trim();
     if (!trimmed) return;
     const conversationId = activeId || conversations[0]?.id;
@@ -403,6 +606,17 @@ export function App() {
         : "正在确认安全环境";
   const shownAudit = selectedAudit;
   const status = shownAudit ? shownAudit.anchorStatus : "none";
+  const hardware =
+    channelMode === "chutes"
+      ? chutesView || chutesFallback
+      : {
+          fingerprint: report?.hardwareFingerprint || "尚无",
+          detail: attestationLabel(report),
+          claim: lock === "verified" ? "加密公钥已核对，与出厂信任根一致。" : "加密公钥与信任根不一致，通道已关闭。",
+          inference: "—",
+          passed: lock === "verified",
+        };
+  const inferenceText = shownAudit?.inferenceLabel || (channelMode === "chutes" ? hardware.inference : "—");
 
   return (
     <div className="flex h-screen flex-col bg-[#f7f6f3] text-[#1f1e1b] md:flex-row">
@@ -496,6 +710,7 @@ export function App() {
           <button
             type="button"
             data-testid="security-badge"
+            data-channel={channelMode}
             data-state={lock}
             className={`max-w-full rounded-full border px-3.5 py-1.5 text-left text-sm ${badgeClass}`}
             onClick={() => openDrawer(latestAudit())}
@@ -636,11 +851,13 @@ export function App() {
             <section>
               <h2 className="text-xs tracking-wide text-[#8a867c]">硬件指纹</h2>
               <p data-testid="hardware-fingerprint" className="mt-2 break-all font-mono text-[12px] leading-5">
-                {report?.hardwareFingerprint || "尚无"}
+                {hardware.fingerprint}
               </p>
-              <p className="mt-2 text-[13px] leading-6 text-[#3f3d38]">{attestationLabel(report)}</p>
-              <p className="text-[13px] text-[#3f3d38]">
-                {lock === "verified" ? "加密公钥已核对，与出厂信任根一致。" : "加密公钥与信任根不一致，通道已关闭。"}
+              <p data-testid="hardware-detail" className="mt-2 whitespace-pre-wrap text-[13px] leading-6 text-[#3f3d38]">
+                {hardware.detail}
+              </p>
+              <p data-testid="attestation-claim" className="text-[13px] text-[#3f3d38]">
+                {hardware.claim}
               </p>
             </section>
 
@@ -663,7 +880,7 @@ export function App() {
             <section>
               <h2 className="text-xs tracking-wide text-[#8a867c]">推理来源</h2>
               <p data-testid="inference-source" className="mt-1 text-[13px]">
-                {shownAudit?.inferenceLabel || "—"}
+                {inferenceText}
               </p>
             </section>
           </div>

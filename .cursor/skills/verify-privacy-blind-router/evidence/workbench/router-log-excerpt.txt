@@ -1,14 +1,7 @@
 ======== 盲路由演示日志 / BLIND COURIER ========
 [BLIND-ROUTER][CIPHERTEXT-ONLY] 我收到的 messages 是 Base64 密文。我没有私钥，不能也不打算解密。
-[BLIND-ROUTER][CIPHERTEXT-ONLY] tenant=demo-enterprise requestId=41cb7303-68f4-4c1e-ae90-e78313d9dfb1 model=deepseek-chat bytes=784 sha256=d7ec8c162bbca5f1877081d508003370a16319ddd51c366615b7a5ce9a7b9f8e head=Q3QiFY/yNN/evAn7tY8uu4xxRqk22dlw8v86Gpml7LGYZ14W…
+[BLIND-ROUTER][CIPHERTEXT-ONLY] tenant=demo-enterprise requestId=3bf1ec1a-de19-4155-aded-2719093f9368 model=deepseek-chat bytes=784 sha256=c2b1acc41da724b8d33fafed3c353df0559fe3a66499aa29d077ff3c4721a185 head=QxDfe/doJw0GMfclG38jht7y3WeYNlAZmzcTEgiqw7YHfzhz…
 [BLIND-ROUTER][CIPHERTEXT-ONLY] 若上一行 head 能被读成中文问题或文档原文，则本演示失败。
 ==============================================
-[BLIND-ROUTER][CIPHERTEXT-ONLY] 已原样回传飞地响应 bytes=1547 累计请求=2。响应体未解密。
-[BLIND-ROUTER][ANCHOR] receipt=813596c6-cf08-41b8-af30-9574e4204cfc sha256=cef887337d9404c0aac81d9c1f726909b927b1199b4d86752d2c333ca9834b8a mode=simulated tx=0xb28dc69db39b5a4d86b2fbd1311e71304a885ee813c123f5c0190e413b54ba26 账本只记录回执摘要，不含明文也不含密文。
-======== 盲路由演示日志 / BLIND COURIER ========
-[BLIND-ROUTER][CIPHERTEXT-ONLY] 我收到的 messages 是 Base64 密文。我没有私钥，不能也不打算解密。
-[BLIND-ROUTER][CIPHERTEXT-ONLY] tenant=demo-enterprise requestId=c654a17e-4a7c-43eb-b6cd-ec65f08b6bdd model=deepseek-chat bytes=784 sha256=df1843a95c8870d6059e30acb7814a1b90da576e78d26497c11d20aa9cb1ee84 head=19USe9TW3yTGdYO/Y+Hxb6VnjeQ9qOzP/wwhYzEw0azNBCB9…
-[BLIND-ROUTER][CIPHERTEXT-ONLY] 若上一行 head 能被读成中文问题或文档原文，则本演示失败。
-==============================================
-[BLIND-ROUTER][CIPHERTEXT-ONLY] 已原样回传飞地响应 bytes=1547 累计请求=3。响应体未解密。
-[BLIND-ROUTER][ANCHOR] receipt=9d58c06b-dccb-40e5-b0ee-fe63a0787d9c sha256=f9e27572e96d8ec94acb79ea5a883b947e87db161661c95c8aac3fa3632a7bff mode=simulated tx=0x00a3838c8423a56c4edded0e019f7a608eae92ad200a3897a833dd403f4f4db1 账本只记录回执摘要，不含明文也不含密文。
+[BLIND-ROUTER][CIPHERTEXT-ONLY] 已原样回传飞地响应 bytes=1547 累计请求=6。响应体未解密。
+[BLIND-ROUTER][ANCHOR] receipt=8cf9dbf0-14c6-499e-a986-e0eb86697a9d sha256=7a845e32927daf1c9d082f257f9d039f14a1725a0ef4da17030864580343d747 mode=simulated tx=0xbfc673c7dbbe665f85db285b916c0d9219bf1573227ee98ba2b5fa680a399d80 账本只记录摘要，不含明文也不含密文。

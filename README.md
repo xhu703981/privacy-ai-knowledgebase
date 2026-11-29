@@ -2,7 +2,7 @@
 
 员工在浏览器里提问。问题和私有文档片段先用飞地公钥做混合加密，盲路由只校验企业租户、只计费、只搬运密文，并在事后记下回执的单向摘要。解密、推理、重新加密和零留存回执都发生在上游机密节点。
 
-这一版的上游是 `tee-enclave-mock`。它可以按开关调用 OpenAI 兼容模型、Phala RedPill 或 NEAR AI Cloud。没有密钥或调用失败时，自动回到演示存根，并且不会把回退说成真实调用。
+这一版的上游是 `tee-enclave-mock`。它可以按开关调用 OpenAI 兼容模型、Phala RedPill 或 NEAR AI Cloud。没有密钥或调用失败时，自动回到演示存根，并且不会把回退说成真实调用。`TEE_PROVIDER=chutes` 是另一条通道：浏览器用 Chutes 的 ML-KEM 公钥加密，8641 只转发密文。证明不通过就熔断，不会改用演示飞地公钥。
 
 v1 全程 `stream: false`。整包加密，整包解密，没有流式。
 
@@ -31,7 +31,9 @@ tee-enclave-mock :8641
 核对抽屉对比回执摘要和锚定记录
 ```
 
-硬件证明不经过盲路由。工作台直接向飞地要证明，并用仓库里钉扎的公钥核验。核验不过，右上角变为红标，输入框保持禁用。
+硬件证明不经过盲路由。演示通道里，工作台直接向飞地要证明，并用仓库里钉扎的公钥核验。核验不过，右上角变为红标，输入框保持禁用。
+
+Chutes 通道同样不经过盲路由取证明。浏览器生成 64 位十六进制随机数，8641 用它向 Chutes 取证据并跑 Intel DCAP 与 NVIDIA 证明，浏览器再自己核对 `report_data`。绿盾亮起之前，请求不会加密发出。`stream` 仍是 false。
 
 ## 端口
 
@@ -39,7 +41,7 @@ tee-enclave-mock :8641
 | --- | --- | --- |
 | 工作台 | http://127.0.0.1:4317 | 安全对话、场景卡片、知识库、安全徽章、核对抽屉 |
 | 盲路由 | http://127.0.0.1:8640 | `POST /v1/chat/completions`，`GET /v1/anchors/:id`，`GET /health` |
-| 飞地 | http://127.0.0.1:8641 | `GET /v1/attestation`，`POST /v1/inference`，`GET /v1/adapter` |
+| 飞地 | http://127.0.0.1:8641 | `GET /v1/channel`，`GET /v1/attestation`，`POST /v1/inference`；Chutes 时还有 `POST /v1/chutes/verify` 和 `POST /v1/chutes/invoke` |
 
 健康检查：
 
@@ -60,14 +62,15 @@ cp .env.example .env
 
 ### MOCK_MODE 和 TEE_PROVIDER
 
-8641 上用一个开关切换演示和真实模型。`MOCK_MODE` 优先。
+8641 上用一个开关切换演示和真实模型。除 `chutes` 外，`MOCK_MODE` 优先。
 
 | MOCK_MODE | TEE_PROVIDER | 实际行为 |
 | --- | --- | --- |
-| `true` 或 `1` | 任意 | 演示存根。填了模型密钥也不出站。 |
+| `true` 或 `1` | 除 `chutes` 外 | 演示存根。填了模型密钥也不出站。 |
+| 任意 | `chutes` | Chutes 通道。不回退演示飞地公钥。证明失败则熔断。 |
 | `false` 或 `0` | `phala-redpill` | 调 Phala。缺密钥或失败则回退存根。 |
 | `false` 或 `0` | `near-ai` | 调 NEAR。缺 `NEAR_AI_BASE_URL` 或密钥则回退存根。 |
-| `false` 或 `0` | `mock`、空，或其他 | 按 OpenAI 兼容接口调用。缺 `LLM_API_KEY` 则回退存根。 |
+| `false` 或 `0` | `mock`、空，或其他非 chutes | 按 OpenAI 兼容接口调用。缺 `LLM_API_KEY` 则回退存根。 |
 | 不设置 | `mock` 或空 | 演示存根。这是没写 `.env` 时的行为。 |
 | 不设置 | `openai-compatible` / `phala-redpill` / `near-ai` | 与旧版一样走对应适配器，失败则回退存根。 |
 
@@ -83,7 +86,33 @@ LLM_API_KEY=sk-你的密钥
 LLM_MODEL=deepseek-chat
 ```
 
-然后只重启飞地。盲路由如果在环境里看到 `LLM_API_KEY`、`PHALA_API_KEY`、`NEAR_AI_API_KEY`、`TEE_KEY_SEED` 或 `TEE_PRIVATE_KEY`，会拒绝启动。`./start.sh` 启动路由时会去掉这些变量。
+然后只重启飞地。盲路由如果在环境里看到 `LLM_API_KEY`、`PHALA_API_KEY`、`NEAR_AI_API_KEY`、`CHUTES_API_KEY`、`CHUTES_KEY_DIR`、`TEE_KEY_SEED`、`TEE_PRIVATE_KEY`，或任何值里含有 `cpk_`，会拒绝启动。`./start.sh` 启动路由时会去掉这些变量。
+
+### Chutes 机密计算
+
+默认的 `./start.sh` 和 `docker compose` 不需要 Chutes 密钥，仍走演示飞地。要改用真实 TEE：
+
+```bash
+TEE_PROVIDER=chutes
+CHUTES_MODEL=Qwen/Qwen3.8-27B-TEE
+# 可选。只和目录里的 chute_id 核对，对不上就停止。不要写实例 ID。
+CHUTES_CHUTE_ID=
+# 二选一，只放在 8641 上。不要提交，也不要给 8640。
+CHUTES_KEY_DIR=/home/xhu70/chutes-key
+# CHUTES_API_KEY=cpk_...
+```
+
+钥匙文件是该目录下的 `api-key`。2026-11-29 的目录里，`Qwen/Qwen3.8-27B-TEE` 的 `confidential_compute` 为 true，chute id 为 `9ecb73cc-909b-5334-9cd8-74985945cff5`。实例是临时的，有的会出现在 `failed_instance_ids` 里，那些不会被拿来加密。
+
+8641 所在的机器还要能跑：
+
+```bash
+pip install dcap-qvl nv-attestation-sdk cryptography
+```
+
+工作台会自己生成证明随机数。8641 用这枚随机数取证据，跑 Intel TDX DCAP 和 NVIDIA GPU 证明，并核对 RSA 持有签名。浏览器再用 quote 字节重算 `SHA256(随机数字符串 + E2E 公钥的 Base64 字符串)`，和 `report_data` 的前 32 字节比较。全部通过之后，右上角才是「硬件级端到端加密已开启」，问题用 ML-KEM-768、HKDF-SHA256、gzip 和 ChaCha20-Poly1305 加密，并带上 `e2e_response_pk`。回答在浏览器里解开。
+
+8640 只转发已经加密的报文，日志只有密文。8641 在这条通道上不解密问题。没有密钥、目录不是机密计算、DCAP 不是 `UpToDate`、debug 没确认关闭、GPU 证明没跑、签名缺失，或没有实例通过，都会熔断。这时不会改用演示公钥，抽屉也不会把 mock-v1 写成 Chutes 的结果。证据能解析，不等于 DCAP 已通过。
 
 ### Phala RedPill 和 NEAR AI Cloud
 
@@ -214,14 +243,17 @@ curl -s -o /dev/null -w "%{http_code}\n" -H "Authorization: Bearer not-a-real-ke
 3. `blind-router/src/index.js`：拒绝明文消息数组，打印密文演示日志，原样转发 `rawBody`。响应体原样返回，只在响应头附上锚定结果。
 4. `blind-router/src/anchor.js`：只哈希回执。可选的 EVM 提交失败就回退模拟。
 5. `tee-enclave-mock/src/index.js`：解密、调用适配器、重新加密、签名回执。日志不写明文。
-6. `tee-enclave-mock/src/mode.js`：`MOCK_MODE` 与 `TEE_PROVIDER` 的对应关系。
-7. `tee-enclave-mock/src/adapters/inference.js`：真实调用和回退。文档片段只来自已经解密的 messages。
-8. `tee-enclave-mock/src/remote-attestation.js`：远程证明。失败写入 `fallback`，不替换加密公钥。
-9. `tee-enclave-mock/src/keys.js`：种子派生。真实 TEE 换硬件密封密钥时改 `loadKeys()`。
+6. `tee-enclave-mock/src/mode.js`：`MOCK_MODE` 与 `TEE_PROVIDER` 的对应关系。`chutes` 不回退演示公钥。
+7. `shared/chutes-bind.js` 与 `frontend/src/chutes/verify.ts`：先核对再加密。`shared/chutes-e2ee.js` 是浏览器里的 ML-KEM 报文。8640 不引用它。
+8. `tee-enclave-mock/src/adapters/inference.js`：真实调用和回退。文档片段只来自已经解密的 messages。
+9. `tee-enclave-mock/src/remote-attestation.js`：远程证明。失败写入 `fallback`，不替换加密公钥。
+10. `tee-enclave-mock/src/keys.js`：种子派生。真实 TEE 换硬件密封密钥时改 `loadKeys()`。
+11. `tee-enclave-mock/src/chutes/`：目录、证据、DCAP / GPU / RSA，以及密文转发。不解密用户问题。
 
 ## 已知边界
 
-- 绿标核验的是演示飞地的 Ed25519 证明和钉扎公钥。取回的 Phala 或 NEAR 报告不会替换这把加密公钥，也不会被当成已通过 DCAP / TDX 验签。抽屉会把这件事写清楚。
+- 演示通道的绿标核验的是演示飞地的 Ed25519 证明和钉扎公钥。取回的 Phala 或 NEAR 报告不会替换这把加密公钥，也不会被当成已通过 DCAP / TDX 验签。抽屉会把这件事写清楚。
+- `TEE_PROVIDER=chutes` 时，绿标只表示 Intel DCAP 状态为 UpToDate、TD debug 已关闭、浏览器核对过 `report_data`、NVIDIA GPU 证明已通过、并且 RSA 持有签名已通过。缺任何一项都熔断。没有 Chutes 密钥时不会假装已经完成加密推理。
 - 默认交易哈希是本地模拟，不是链上交易。只有配了 `CHAIN_RPC_URL` 和 `CHAIN_PRIVATE_KEY` 并且提交成功，才标成已上链。
 - 没有服务端明文知识库。检索发生在浏览器里，未命中的段落不会进入密文。
 - 真实模型密钥和链上私钥都不进仓库。盲路由拒绝携带模型密钥启动。

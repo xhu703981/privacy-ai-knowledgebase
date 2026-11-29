@@ -9,6 +9,11 @@ export default defineConfig({
     alias: {
       "@protocol": path.resolve(__dirname, "../shared/protocol.js"),
       "@rag": path.resolve(__dirname, "../shared/rag.js"),
+      "@chutes-bind": path.resolve(__dirname, "../shared/chutes-bind.js"),
+      "@chutes-e2ee": path.resolve(__dirname, "../shared/chutes-e2ee.js"),
+      // shared/ 在 frontend 目录外，生产构建要从这里找到浏览器密码库。
+      "@noble/ciphers/": `${path.resolve(__dirname, "node_modules/@noble/ciphers")}/`,
+      "@noble/post-quantum/": `${path.resolve(__dirname, "node_modules/@noble/post-quantum")}/`,
     },
   },
   server: {

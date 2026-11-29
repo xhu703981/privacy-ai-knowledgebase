@@ -35,3 +35,4 @@ This directory is the maintained source for verifying the commercial workbench o
 - [Local TXT/PDF retrieval](./local-rag.md) — uploaded files are chunked in the browser and only the hit snippet is sealed into the prompt.
 - [Signed receipt and anchor](./signed-receipt.md) — the zero-retention receipt verifies before the answer is trusted, and the drawer shows the anchor hash.
 - [Router tenant auth and usage](./router-tenant-auth.md) — the demo API key identifies the tenant. The workbench does not display the key. A bad key is rejected without a body log.
+- [Chutes TEE](./chutes-tee.md) — a Chutes channel stays fused unless DCAP, GPU, RSA, and the browser's own report_data check all pass. The drive proves the fuse, not a live inference.

@@ -6,6 +6,7 @@ RUN cd tee-enclave-mock && npm ci --omit=dev
 COPY tee-enclave-mock/src ./tee-enclave-mock/src
 COPY shared ./shared
 COPY trust ./trust
+RUN apk add --no-cache python3
 ENV NODE_ENV=production
 ENV PORT=8641
 ENV PIN_FILE=/app/trust/pinned-public.json

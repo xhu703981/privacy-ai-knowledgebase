@@ -52,6 +52,65 @@ declare module "@protocol" {
   ): Promise<{ ok: true; body: ReceiptBody } | { ok: false; reason: string }>;
 }
 
+declare module "@chutes-bind" {
+  export function expectedReportData(attestationNonce: string, e2ePubkeyB64: string): Promise<string>;
+  export function extractReportDataHex(quoteBytes: Uint8Array): string;
+  export function debugDisabledFromAttributes(tdAttributesHex: string): boolean | null;
+  export function decideInstance(input: {
+    confidentialCompute?: boolean;
+    inFailedList?: boolean;
+    attestationNonce?: string;
+    e2ePubkeyB64?: string;
+    quoteBytes?: Uint8Array<ArrayBufferLike>;
+    dcapRan?: boolean;
+    dcapStatus?: string;
+    debugDisabled?: boolean | null;
+    gpuRan?: boolean;
+    gpuOk?: boolean;
+    rsa?: string;
+  }): Promise<{
+    accepted: boolean;
+    reasons: string[];
+    reportDataHex: string;
+    expectedReportData: string;
+    bindingMatch: boolean;
+  }>;
+  export function chutesForwardRecord(fields: {
+    forwardId: string;
+    requestSha256: string;
+    responseSha256: string;
+    instanceId: string;
+    chuteId: string;
+  }): {
+    type: string;
+    forwardId: string;
+    requestSha256: string;
+    responseSha256: string;
+    instanceId: string;
+    chuteId: string;
+  };
+  export function compareChutesAnchor(
+    record: {
+      type: string;
+      forwardId: string;
+      requestSha256: string;
+      responseSha256: string;
+      instanceId: string;
+      chuteId: string;
+    },
+    stored: { receiptSha256?: string; txHash?: string; mode?: string } | null,
+  ): Promise<"verified" | "mismatch" | "missing">;
+}
+
+declare module "@chutes-e2ee" {
+  export function buildE2eeRequest(
+    e2ePubkeyB64: string,
+    payload: { model: string; stream: false; messages: Array<{ role: string; content: string }> },
+  ): Promise<{ blob: Uint8Array; responseSecretKey: Uint8Array }>;
+  export function decryptE2eeResponse(blob: Uint8Array, responseSecretKey: Uint8Array): Promise<unknown>;
+  export function e2eeCompletionText(payload: unknown): string;
+}
+
 declare module "@rag" {
   export function chunkText(text: string, source: string): KnowledgeChunk[];
   export function retrieve(query: string, chunks: KnowledgeChunk[], topK?: number): RetrievedChunk[];

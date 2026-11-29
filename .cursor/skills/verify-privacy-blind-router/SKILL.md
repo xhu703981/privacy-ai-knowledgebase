@@ -1,6 +1,6 @@
 ---
 name: verify-privacy-blind-router
-description: Drive the Privacy AI Blind Router commercial workbench at http://127.0.0.1:4317 and prove the green shield, fail-closed fuse, ciphertext-only router log, and receipt anchor. Use when changing the chat UI, security badge, auditor drawer, local retrieval, signed receipt, chain anchor, MOCK_MODE, or the router/TEE passthrough.
+description: Drive the Privacy AI Blind Router commercial workbench at http://127.0.0.1:4317 and prove the green shield, fail-closed fuse, ciphertext-only router log, receipt anchor, and the Chutes TEE fail-closed path. Use when changing the chat UI, security badge, auditor drawer, local retrieval, signed receipt, chain anchor, MOCK_MODE, Chutes verification, or the router/TEE passthrough.
 ---
 
 # Verify Privacy AI Blind Router
@@ -77,7 +77,16 @@ Write proof under `.cursor/skills/verify-privacy-blind-router/evidence/workbench
 - `fallback.txt` — adapter and remote-attestation fallback results, with no secrets
 - `summary.json` — pass flags for the shield, canary, and anchor
 
-Cleanup must not delete this directory. Older evidence under `evidence/e2ee-chat/` is left in place.
+Also run the Chutes checks. They do not replace the demo drive and they do not light a green Chutes shield from a fixture:
+
+```bash
+node scripts/chutes-verify.test.mjs
+node .cursor/skills/verify-privacy-blind-router/scripts/drive-chutes-fuse.mjs
+```
+
+The unit test checks the documented `report_data` hash, the fail-closed gate, the ML-KEM request and response blobs, and that the router exits when it sees a `cpk_` value without printing it. The browser drive intercepts `/v1/channel` and `/v1/chutes/verify`. A matching quote with DCAP not run, an instance in `failed_instance_ids`, and a helper that claims `UpToDate` with a mismatched `report_data` must all stay on `⚠️ 安全环境异常·已熔断` with the question box disabled and no chat POST. Evidence goes to `evidence/chutes-fuse/`. A live encrypted inference is not part of this drive. Do not invent a Chutes API key to make the capsule green.
+
+Cleanup must not delete this directory or `evidence/chutes-fuse/`. Older evidence under `evidence/e2ee-chat/` is left in place.
 
 ## Cleanup
 
@@ -93,6 +102,8 @@ If launch failed after starting processes, run cleanup before the next attempt s
 
 - `.cursor/skills/verify-privacy-blind-router/scripts/doctor.sh` — read-only readiness check. Invoke as `.cursor/skills/verify-privacy-blind-router/scripts/doctor.sh` from the repo root.
 - `.cursor/skills/verify-privacy-blind-router/scripts/drive-e2ee.mjs` — Playwright drive of the commercial workbench. Invoke as `node .cursor/skills/verify-privacy-blind-router/scripts/drive-e2ee.mjs` from the repo root.
+- `.cursor/skills/verify-privacy-blind-router/scripts/drive-chutes-fuse.mjs` — Playwright drive of the Chutes fail-closed path. Invoke as `node .cursor/skills/verify-privacy-blind-router/scripts/drive-chutes-fuse.mjs` from the repo root.
+- `scripts/chutes-verify.test.mjs` — algorithm and router-refusal tests. Invoke as `node scripts/chutes-verify.test.mjs` from the repo root.
 - `.cursor/skills/verify-privacy-blind-router/scripts/cleanup.sh` — stop the recorded instance. Invoke as `.cursor/skills/verify-privacy-blind-router/scripts/cleanup.sh` from the repo root.
 
 Feature map: `features/README.md`.

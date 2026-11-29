@@ -7,7 +7,8 @@
  */
 import fs from "node:fs";
 import path from "node:path";
-import { receiptDigest, simulatedTxHash } from "../../shared/protocol.js";
+import { receiptDigest, sha256Hex, simulatedTxHash } from "../../shared/protocol.js";
+import { chutesForwardDigest, chutesForwardRecord } from "../../shared/chutes-bind.js";
 
 const LEDGER = process.env.ANCHOR_LEDGER || path.join(process.cwd(), "data", "anchor-ledger.json");
 
@@ -52,33 +53,29 @@ function withTimeout(promise, ms) {
   ]).finally(() => clearTimeout(timer));
 }
 
-export async function anchorReceipt(receipt) {
-  if (!receipt?.body?.receiptId || typeof receipt.signature !== "string") {
-    throw new Error("receipt-missing");
-  }
-  const receiptSha256 = await receiptDigest(receipt);
+async function placeAnchor(receiptId, receiptSha256, notes) {
   let mode = "simulated";
   let txHash = await simulatedTxHash(receiptSha256);
   let chain = "local-simulated";
-  let note = "本地模拟锚定，未广播上链";
+  let note = notes.simulated;
 
   if (chainConfigured()) {
     try {
       txHash = await withTimeout(submitEvm(receiptSha256), 12000);
       mode = "evm";
       chain = process.env.CHAIN_NAME || "evm";
-      note = "已提交到配置的 EVM 网络，链上数据只有回执摘要";
+      note = notes.evm;
     } catch (error) {
       console.warn(`[BLIND-ROUTER][ANCHOR] 链上提交失败，改用本地模拟锚定。code=${error.code || "chain-error"}`);
       mode = "simulated-fallback";
       txHash = await simulatedTxHash(receiptSha256);
       chain = "local-simulated";
-      note = "链上提交失败，已回退本地模拟锚定";
+      note = notes.fallback;
     }
   }
 
   const record = {
-    receiptId: receipt.body.receiptId,
+    receiptId,
     receiptSha256,
     txHash,
     mode,
@@ -90,9 +87,41 @@ export async function anchorReceipt(receipt) {
   store.anchors[record.receiptId] = record;
   saveLedger(store);
   console.log(
-    `[BLIND-ROUTER][ANCHOR] receipt=${record.receiptId} sha256=${receiptSha256} mode=${mode} tx=${txHash} 账本只记录回执摘要，不含明文也不含密文。`,
+    `[BLIND-ROUTER][ANCHOR] receipt=${record.receiptId} sha256=${receiptSha256} mode=${mode} tx=${txHash} 账本只记录摘要，不含明文也不含密文。`,
   );
   return record;
+}
+
+export async function anchorReceipt(receipt) {
+  if (!receipt?.body?.receiptId || typeof receipt.signature !== "string") {
+    throw new Error("receipt-missing");
+  }
+  const receiptSha256 = await receiptDigest(receipt);
+  return placeAnchor(receipt.body.receiptId, receiptSha256, {
+    simulated: "本地模拟锚定，未广播上链",
+    evm: "已提交到配置的 EVM 网络，链上数据只有回执摘要",
+    fallback: "链上提交失败，已回退本地模拟锚定",
+  });
+}
+
+/** 只哈希已经加密的请求和响应。账本不保存密文字节。 */
+export async function anchorCiphertextForward(fields) {
+  const requestSha256 = await sha256Hex(fields.requestCiphertext);
+  const responseSha256 = await sha256Hex(fields.responseCiphertext);
+  const digest = await chutesForwardDigest(
+    chutesForwardRecord({
+      forwardId: fields.forwardId,
+      requestSha256,
+      responseSha256,
+      instanceId: fields.instanceId,
+      chuteId: fields.chuteId,
+    }),
+  );
+  return placeAnchor(fields.forwardId, digest, {
+    simulated: "只锚定密文摘要，未保存密文，也没有用户明文。本地模拟锚定，未广播上链",
+    evm: "已提交到配置的 EVM 网络，链上数据只有密文摘要",
+    fallback: "链上提交失败，已回退本地模拟锚定",
+  });
 }
 
 export function getAnchor(receiptId) {
