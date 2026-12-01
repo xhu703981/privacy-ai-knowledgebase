@@ -79,6 +79,9 @@ if [[ ! -x kb-vault/.venv/bin/python ]]; then
   echo "Installing the knowledge-base virtualenv"
   python3 -m venv kb-vault/.venv
   kb-vault/.venv/bin/pip install -r kb-vault/requirements.txt
+elif ! kb-vault/.venv/bin/python -c "import fastembed, numpy" >/dev/null 2>&1; then
+  echo "Installing local embedding packages into the knowledge-base virtualenv"
+  kb-vault/.venv/bin/pip install -r kb-vault/requirements.txt
 fi
 
 : > .run/tee.log
@@ -95,7 +98,13 @@ setsid env \
   -u CHUTES_API_TOKEN \
   -u CHUTES_KEY_DIR \
   VAULT_DIR="$VAULT_DIR" \
-  ENABLE_LOCAL_EMBEDDINGS="${ENABLE_LOCAL_EMBEDDINGS:-false}" \
+  ENABLE_LOCAL_EMBEDDINGS="${ENABLE_LOCAL_EMBEDDINGS:-true}" \
+  HF_HUB_OFFLINE=1 \
+  HF_HUB_DISABLE_TELEMETRY=1 \
+  HF_HUB_DISABLE_PROGRESS_BARS=1 \
+  FASTEMBED_CACHE_PATH="${FASTEMBED_CACHE_PATH:-$ROOT/kb-vault/models}" \
+  LOCAL_EMBEDDING_MODEL="${LOCAL_EMBEDDING_MODEL:-BAAI/bge-small-en-v1.5}" \
+  LOGURU_LEVEL=ERROR \
   kb-vault/.venv/bin/python -m uvicorn kb_vault.main:app --app-dir "$ROOT/kb-vault/src" --host 127.0.0.1 --port "$PORT_VAULT" \
   >> .run/vault.log 2>&1 &
 VAULT_PID=$!

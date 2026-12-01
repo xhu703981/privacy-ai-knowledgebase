@@ -1,5 +1,6 @@
 node_modules/
 kb-vault/.venv/
+kb-vault/models/
 tee-enclave-mock/.venv/
 **/__pycache__/
 dist/

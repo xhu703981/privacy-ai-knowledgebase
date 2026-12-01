@@ -29,6 +29,9 @@ export type RetrievedChunk = {
   score: number;
   chunk_sha256: string;
   text: string;
+  retrieval_mode?: string;
+  bm25_score?: number;
+  semantic_score?: number;
 };
 
 export class VaultLockedError extends Error {
@@ -124,7 +127,7 @@ export async function uploadDocument(vaultUrl: string, workspaceId: string, file
   const form = new FormData();
   form.set("workspace_id", workspaceId);
   form.set("file", file);
-  const response = await fetch(`${vaultUrl}/documents`, { method: "POST", body: form });
+  const response = await fetch(`${vaultUrl}/documents`, { method: "POST", body: form, signal: AbortSignal.timeout(60000) });
   if (response.status === 423) throw new VaultLockedError();
   if (!response.ok) throw new Error(await readError(response));
   return (await response.json()) as VaultDocument;
@@ -141,6 +144,7 @@ export async function retrieveChunks(vaultUrl: string, workspaceId: string, quer
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ workspace_id: workspaceId, query, top_k: topK }),
+    signal: AbortSignal.timeout(30000),
   });
   if (response.status === 423) throw new VaultLockedError();
   if (!response.ok) throw new Error(await readError(response));

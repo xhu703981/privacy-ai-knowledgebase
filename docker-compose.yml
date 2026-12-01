@@ -95,7 +95,12 @@ services:
     environment:
       VAULT_DIR: /data/vault
       PORT: "8642"
-      ENABLE_LOCAL_EMBEDDINGS: ${ENABLE_LOCAL_EMBEDDINGS:-false}
+      ENABLE_LOCAL_EMBEDDINGS: ${ENABLE_LOCAL_EMBEDDINGS:-true}
+      HF_HUB_OFFLINE: "1"
+      HF_HUB_DISABLE_TELEMETRY: "1"
+      FASTEMBED_CACHE_PATH: /app/models
+      LOCAL_EMBEDDING_MODEL: BAAI/bge-small-en-v1.5
+      LOGURU_LEVEL: ERROR
     ports:
       - "${VAULT_PORT:-8642}:8642"
     volumes:

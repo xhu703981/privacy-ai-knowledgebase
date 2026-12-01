@@ -28,7 +28,7 @@ Preconditions:
 - **Upload.** Select the workspace, then `setInputFiles` on `[data-testid="vault-upload"]`. `[data-testid="vault-doc"]` lists the file and its chunk count.
 - **Ask.** Click `[data-testid="scenario-finance"]` or `[data-testid="scenario-policy"]` after selecting the matching workspace.
 - **See the hit.** `[data-testid="assistant-text"]` contains the canary. `[data-testid="source-tag"]` names the file and location.
-- **See it in the drawer.** Click `[data-testid="receipt-mark"]`. `[data-testid="plaintext-compare"]` contains the canary. `[data-testid="ciphertext-compare"]` does not. `[data-testid="chunk-provenance"]` lists filename, location, `chunk_sha256`, and BM25 score.
+- **See it in the drawer.** Click `[data-testid="receipt-mark"]`. `[data-testid="plaintext-compare"]` contains the canary. `[data-testid="ciphertext-compare"]` does not. `[data-testid="retrieval-mode"]` says `Hybrid: BM25 + Local ONNX` when local embeddings are on, or `BM25 only` when they are off. `[data-testid="chunk-provenance"]` lists filename, location, `chunk_sha256`, and the BM25, semantic, and fused scores.
 - **Confirm the wire.** The POST body does not contain the canary.
 - **Proof.** Screenshot the idle workbench, the vault modal, the answer, the drawer, and the fused badge.
 

@@ -10,6 +10,7 @@ import hashlib
 import io
 import json
 import os
+import re
 import subprocess
 import sys
 import urllib.error
@@ -40,7 +41,166 @@ CONTENT_MARKERS = CANARIES + (
     "finance-note.txt",
 )
 
+CLAUSE_MARKERS = (
+    "indemnification",
+    "250,000",
+    "Clause 9.2",
+    "indemnification.txt",
+    "CANARY-PDF-8841",
+    "CANARY-DOCX-3317",
+    "CANARY-XLSX-9920",
+    "CANARY-FINANCE-5501",
+)
+TOKEN = re.compile(r"[A-Za-z0-9]+(?:[-_][A-Za-z0-9]+)*")
+
 failures = 0
+
+
+def re_tokens(text: str) -> list[str]:
+    return [match.group(0).lower() for match in TOKEN.finditer(text)]
+
+
+def read_vault_pid() -> int | None:
+    path = ROOT / ".run" / "vault.pid"
+    if not path.is_file():
+        return None
+    try:
+        return int(path.read_text().strip())
+    except ValueError:
+        return None
+
+
+def remote_established(pid: int) -> list[str]:
+    """Sockets owned by this process. /proc/net/tcp lists the whole namespace, so match inodes."""
+    inodes = set()
+    fd_dir = Path(f"/proc/{pid}/fd")
+    if not fd_dir.is_dir():
+        return ["vault-pid-missing"]
+    for entry in fd_dir.iterdir():
+        try:
+            target = os.readlink(entry)
+        except OSError:
+            continue
+        if target.startswith("socket:[") and target.endswith("]"):
+            inodes.add(target[len("socket:[") : -1])
+    found = []
+    for kind in ("tcp", "tcp6"):
+        path = Path(f"/proc/{pid}/net/{kind}")
+        if not path.is_file():
+            continue
+        for line in path.read_text().splitlines()[1:]:
+            parts = line.split()
+            if len(parts) < 10 or parts[3] != "01" or parts[9] not in inodes:
+                continue
+            remote = parts[2]
+            ip_hex = remote.split(":", 1)[0]
+            if ip_hex in {"00000000", "0100007F", "00000000000000000000000001000000"}:
+                continue
+            if set(ip_hex) <= {"0"}:
+                continue
+            found.append(f"{kind}:{remote}")
+    return found
+
+
+def leaked_markers(markers: tuple[str, ...]) -> list[str]:
+    leaked = []
+    if not VAULT_DIR.is_dir():
+        return ["vault-dir-missing"]
+    for path in VAULT_DIR.rglob("*"):
+        if not path.is_file():
+            continue
+        data = path.read_bytes()
+        for marker in markers:
+            if marker.encode() in data:
+                leaked.append(f"{path.relative_to(VAULT_DIR)}:{marker}")
+    return leaked
+
+
+def bm25_fallback_ok() -> bool:
+    env = os.environ.copy()
+    env["ENABLE_LOCAL_EMBEDDINGS"] = "false"
+    env["HF_HUB_OFFLINE"] = "1"
+    env["PYTHONPATH"] = str(ROOT / "kb-vault" / "src")
+    script = """
+from kb_vault.retrieve import rank_chunks, retrieval_method
+assert retrieval_method() == "bm25"
+chunks = [
+    {"chunk_id": "a", "document_id": "d", "filename": "note.txt", "location": "line 1", "chunk_sha256": "aa", "text": "Policy reference code CANARY-PDF-8841 is the retention clause.", "embedding": None},
+    {"chunk_id": "b", "document_id": "d", "filename": "other.txt", "location": "line 1", "chunk_sha256": "bb", "text": "Wednesday the cafeteria serves stew.", "embedding": None},
+]
+ranked, method = rank_chunks("CANARY-PDF-8841", chunks, 4)
+assert method == "bm25" and ranked and "CANARY-PDF-8841" in ranked[0]["text"]
+assert ranked[0]["retrieval_mode"] == "bm25" and ranked[0]["semantic_score"] == 0.0
+print("bm25-ok")
+"""
+    proc = subprocess.run([sys.executable, "-c", script], env=env, cwd=ROOT, capture_output=True, text=True)
+    return proc.returncode == 0 and "bm25-ok" in proc.stdout
+
+
+def offline_embed_probe() -> tuple[bool, str]:
+    env = os.environ.copy()
+    env["ENABLE_LOCAL_EMBEDDINGS"] = "true"
+    env["HF_HUB_OFFLINE"] = "1"
+    env["HF_HUB_DISABLE_TELEMETRY"] = "1"
+    env["FASTEMBED_CACHE_PATH"] = str(ROOT / "kb-vault" / "models")
+    env["LOCAL_EMBEDDING_MODEL"] = "BAAI/bge-small-en-v1.5"
+    env["PYTHONPATH"] = str(ROOT / "kb-vault" / "src")
+    script = """
+import socket
+import ssl  # import before connect is patched; SSLSocket subclasses socket.socket
+def blocked(self, address):
+    raise OSError("network blocked")
+socket.socket.connect = blocked
+socket.create_connection = blocked
+from kb_vault.embed import embed_query
+vec = embed_query("maximum financial payout exposure")
+assert vec.shape == (384,)
+print("offline-ok")
+"""
+    proc = subprocess.run([sys.executable, "-c", script], env=env, cwd=ROOT, capture_output=True, text=True)
+    if proc.returncode == 0 and "offline-ok" in proc.stdout:
+        return True, "local-onnx"
+    detail = (proc.stderr or proc.stdout)[-240:].replace("\n", " ")
+    return False, detail
+
+
+def reindex_probe() -> tuple[bool, str]:
+    env = os.environ.copy()
+    env["HF_HUB_OFFLINE"] = "1"
+    env["HF_HUB_DISABLE_TELEMETRY"] = "1"
+    env["FASTEMBED_CACHE_PATH"] = str(ROOT / "kb-vault" / "models")
+    env["LOCAL_EMBEDDING_MODEL"] = "BAAI/bge-small-en-v1.5"
+    env["PYTHONPATH"] = str(ROOT / "kb-vault" / "src")
+    script = r"""
+import os, shutil
+from pathlib import Path
+root = Path("/tmp/kb-vault-reindex")
+shutil.rmtree(root, ignore_errors=True)
+os.environ["ENABLE_LOCAL_EMBEDDINGS"] = "false"
+from kb_vault.ingest import parse_upload
+from kb_vault.store import Vault
+vault = Vault(root)
+vault.init("vault-demo-passphrase")
+vault.unlock("vault-demo-passphrase")
+raw = b"The vendor indemnification ceiling is capped at 250000.\n"
+digest, chunks = parse_upload("clause.txt", raw)
+vault.add_document("general", "clause.txt", raw, chunks, digest)
+vault.lock()
+os.environ["ENABLE_LOCAL_EMBEDDINGS"] = "true"
+vault.unlock("vault-demo-passphrase")
+rows = vault.chunks_for_workspace("general")
+blob = rows[0].get("embedding") if rows else None
+vault.lock()
+leaked = []
+for path in root.rglob("*"):
+    if path.is_file() and (b"indemnification" in path.read_bytes() or b"250000" in path.read_bytes()):
+        leaked.append(path.name)
+print(f"blob={0 if blob is None else len(blob)} leaked={len(leaked)}")
+"""
+    proc = subprocess.run([sys.executable, "-c", script], env=env, cwd=ROOT, capture_output=True, text=True)
+    ok = proc.returncode == 0 and "blob=1536" in proc.stdout and "leaked=0" in proc.stdout
+    detail = proc.stdout.strip() or (proc.stderr or "")[-240:].replace("\n", " ")
+    return ok, detail
 
 
 def report(ok: bool, name: str, detail: str = "") -> None:
@@ -61,7 +221,7 @@ def request(method: str, path: str, payload: dict | None = None, raw: bytes | No
     for key, value in (headers or {}).items():
         req.add_header(key, value)
     try:
-        with urllib.request.urlopen(req, timeout=30) as response:
+        with urllib.request.urlopen(req, timeout=120) as response:
             body = response.read()
             return response.status, json.loads(body.decode() or "null")
     except urllib.error.HTTPError as exc:
@@ -244,13 +404,59 @@ def main() -> int:
         and "Code" in xlsx_hit["text"]
         and xlsx_hit["chunk_sha256"] == chunk_hash(uploaded["q4-budget.xlsx"][1]["docSha256"], xlsx_hit["location"], 0, xlsx_hit["text"])
     )
-    formats_ok = all(uploaded[name][0] == 200 for name in uploaded) and pdf_ok and docx_ok and xlsx_ok and method == "bm25"
+    formats_ok = all(uploaded[name][0] == 200 for name in uploaded) and pdf_ok and docx_ok and xlsx_ok and method == "hybrid"
 
     iso_code, iso_payload = request("POST", "/retrieve", {"workspace_id": "legal", "query": CANARIES[3], "top_k": 4})
     finance_code, finance_payload = request("POST", "/retrieve", {"workspace_id": "finance", "query": CANARIES[3], "top_k": 4})
     legal_hits = iso_payload.get("chunks", []) if iso_code == 200 else None
     finance_hits = finance_payload.get("chunks", []) if finance_code == 200 else []
     isolation_ok = legal_hits == [] and any(CANARIES[3] in chunk.get("text", "") for chunk in finance_hits)
+
+    clause = (
+        "The vendor's indemnification ceiling for direct damages is capped at $250,000 per incident (Clause 9.2).\n"
+    )
+    distractor = "Wednesday the cafeteria serves stew. The shipping dock opens at 06:00 and closes at 18:00.\n"
+    created, workspace = request("POST", "/workspaces", {"name": "Exposure"})
+    exposure_id = workspace.get("id") if created == 200 else ""
+    clause_upload, _ = upload(exposure_id, "indemnification.txt", clause.encode())
+    distractor_upload, _ = upload(exposure_id, "operations.txt", distractor.encode())
+    paraphrase = "What is our maximum financial payout exposure?"
+    para_code, para_payload = request("POST", "/retrieve", {"workspace_id": exposure_id, "query": paraphrase, "top_k": 4})
+    para_chunks = para_payload.get("chunks", []) if para_code == 200 else []
+    para_top = para_chunks[0] if para_chunks else {}
+    query_content = {token for token in re_tokens(paraphrase) if token not in {"what", "is", "our"}}
+    clause_nouns = {"vendor", "indemnification", "ceiling", "direct", "damages", "capped", "incident", "clause"}
+    overlap = query_content.intersection(clause_nouns)
+    canary_tops = []
+    for workspace_id, query, canary in (
+        ("legal", CANARIES[0], CANARIES[0]),
+        ("legal", CANARIES[1], CANARIES[1]),
+        ("finance", CANARIES[2], CANARIES[2]),
+        ("finance", CANARIES[3], CANARIES[3]),
+    ):
+        code, payload = request("POST", "/retrieve", {"workspace_id": workspace_id, "query": query, "top_k": 4})
+        chunks = payload.get("chunks", []) if code == 200 else []
+        top_text = chunks[0].get("text", "") if chunks else ""
+        canary_tops.append(bool(chunks) and canary in top_text and chunks[0].get("retrieval_mode") == "hybrid")
+    semantic_ok = (
+        created == 200
+        and clause_upload == 200
+        and distractor_upload == 200
+        and para_payload.get("method") == "hybrid"
+        and "250,000" in para_top.get("text", "")
+        and "Clause 9.2" in para_top.get("text", "")
+        and para_top.get("retrieval_mode") == "hybrid"
+        and "bm25_score" in para_top
+        and "semantic_score" in para_top
+        and not overlap
+        and all(canary_tops)
+        and bm25_fallback_ok()
+    )
+
+    vault_pid = read_vault_pid()
+    remote = remote_established(vault_pid) if vault_pid else ["vault-pid-missing"]
+    offline_ok, offline_detail = offline_embed_probe()
+    reindex_ok, reindex_detail = reindex_probe()
 
     lock_status, lock_body = request("POST", "/vault/lock")
     relock_code, _ = request("POST", "/retrieve", {"workspace_id": "finance", "query": CANARIES[3], "top_k": 4})
@@ -277,7 +483,19 @@ def main() -> int:
     upload_codes = {name: uploaded[name][0] for name in uploaded}
     report(formats_ok, "3-multi-format-retrieval", f"uploads={upload_codes} pdf={pdf_ok} docx={docx_ok} xlsx={xlsx_ok} method={method}")
     report(scanned_ok, "4-scanned-pdf-guardrail", str(scan_body)[:180])
-    report(isolation_ok, "5-workspace-isolation", f"legal={legal_hits} finance={bool(finance_hits)}")
+    report(isolation_ok, "5-workspace-isolation", f"legal_hits={0 if legal_hits is None else len(legal_hits)} finance={bool(finance_hits)}")
+    report(
+        semantic_ok,
+        "7-semantic-paraphrase",
+        f"method={para_payload.get('method')} file={para_top.get('filename')} overlap={sorted(overlap)} canary_tops={canary_tops}",
+    )
+    clause_leaked = leaked_markers(CLAUSE_MARKERS)
+    offline_vectors_ok = offline_ok and reindex_ok and not remote and not clause_leaked and scan_ok
+    report(
+        offline_vectors_ok,
+        "8-offline-encrypted-vectors",
+        f"embed={offline_detail} reindex={reindex_detail} remote={remote} leaked={clause_leaked[:4]}",
+    )
     print("e2e channel pending: the UI script checks the mock enclave because this machine has no Chutes API key")
     return failures
 

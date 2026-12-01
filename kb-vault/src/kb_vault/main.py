@@ -165,5 +165,5 @@ def retrieve(body: RetrieveBody):
         raise _locked()
     except VaultError as exc:
         raise _http(exc) from exc
-    ranked = rank_chunks(body.query, chunks, body.top_k)
-    return {"workspace_id": body.workspace_id, "method": retrieval_method(), "chunks": ranked}
+    ranked, method = rank_chunks(body.query, chunks, body.top_k)
+    return {"workspace_id": body.workspace_id, "method": method or retrieval_method(), "chunks": ranked}

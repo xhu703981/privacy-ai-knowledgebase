@@ -13,6 +13,7 @@ from pathlib import Path
 import sqlcipher3
 
 from .crypto import derive_kek, encrypt_blob, new_dek, unwrap_dek, wrap_dek, zeroize
+from .embed import VECTOR_DIM, embed_passages, embeddings_enabled, model_available
 from .ingest import ParsedChunk
 
 DEFAULT_WORKSPACES = (
@@ -113,7 +114,9 @@ class Vault:
             try:
                 self._open(dek)
                 self._conn.execute("SELECT count(*) FROM sqlite_master").fetchone()
+                self._migrate()
                 self._dek = dek
+                self._reindex_embeddings()
             except Exception:
                 zeroize(dek)
                 self._close_locked()
@@ -162,29 +165,20 @@ class Vault:
             if conn.execute("SELECT 1 FROM workspaces WHERE id = ?", (workspace_id,)).fetchone() is None:
                 raise VaultError("unknown-workspace", 404)
             document_id = str(uuid.uuid4())
+            vectors: list[bytes | None] = [None] * len(chunks)
+            if embeddings_enabled() and model_available() and chunks:
+                vectors = embed_passages([chunk.text for chunk in chunks])
             blob = encrypt_blob(self._dek, raw)
             self.blob_dir.mkdir(parents=True, exist_ok=True)
             blob_path = self.blob_dir / f"{document_id}.bin"
             blob_path.write_bytes(blob)
-            conn.execute(
-                """
-                INSERT INTO documents
-                  (id, workspace_id, filename, doc_sha256, byte_length, chunk_count, created_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?)
-                """,
-                (document_id, workspace_id, filename, document_sha, len(raw), len(chunks), _now()),
-            )
-            for chunk in chunks:
-                chunk_id = str(uuid.uuid4())
-                conn.execute(
-                    """
-                    INSERT INTO chunks
-                      (id, document_id, workspace_id, chunk_index, location, text, chunk_sha256)
-                    VALUES (?, ?, ?, ?, ?, ?, ?)
-                    """,
-                    (chunk_id, document_id, workspace_id, chunk.chunk_index, chunk.location, chunk.text, chunk.chunk_sha256),
-                )
-            conn.commit()
+            try:
+                self._insert_document(conn, document_id, workspace_id, filename, document_sha, raw, chunks, vectors)
+            except Exception:
+                conn.rollback()
+                if blob_path.exists():
+                    blob_path.unlink()
+                raise
             self._remember_counts()
             return {
                 "id": document_id,
@@ -194,6 +188,36 @@ class Vault:
                 "chunkCount": len(chunks),
                 "byteLength": len(raw),
             }
+
+    def _insert_document(self, conn, document_id, workspace_id, filename, document_sha, raw, chunks, vectors) -> None:
+        conn.execute(
+            """
+            INSERT INTO documents
+              (id, workspace_id, filename, doc_sha256, byte_length, chunk_count, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+            """,
+            (document_id, workspace_id, filename, document_sha, len(raw), len(chunks), _now()),
+        )
+        for chunk, vector in zip(chunks, vectors):
+            chunk_id = str(uuid.uuid4())
+            conn.execute(
+                """
+                INSERT INTO chunks
+                  (id, document_id, workspace_id, chunk_index, location, text, chunk_sha256, embedding)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    chunk_id,
+                    document_id,
+                    workspace_id,
+                    chunk.chunk_index,
+                    chunk.location,
+                    chunk.text,
+                    chunk.chunk_sha256,
+                    vector,
+                ),
+            )
+        conn.commit()
 
     def list_documents(self, workspace_id: str | None) -> list[dict]:
         with self._lock:
@@ -246,7 +270,7 @@ class Vault:
                 raise VaultError("unknown-workspace", 404)
             rows = conn.execute(
                 """
-                SELECT c.id, c.document_id, d.filename, c.location, c.text, c.chunk_sha256
+                SELECT c.id, c.document_id, d.filename, c.location, c.text, c.chunk_sha256, c.embedding
                 FROM chunks c
                 JOIN documents d ON d.id = c.document_id
                 WHERE c.workspace_id = ?
@@ -262,6 +286,7 @@ class Vault:
                     "location": row[3],
                     "text": row[4],
                     "chunk_sha256": row[5],
+                    "embedding": row[6],
                 }
                 for row in rows
             ]
@@ -334,11 +359,31 @@ class Vault:
               chunk_index INTEGER NOT NULL,
               location TEXT NOT NULL,
               text TEXT NOT NULL,
-              chunk_sha256 TEXT NOT NULL
+              chunk_sha256 TEXT NOT NULL,
+              embedding BLOB
             );
             """
         )
+        columns = {row[1] for row in self._conn.execute("PRAGMA table_info(chunks)")}
+        if "embedding" not in columns:
+            self._conn.execute("ALTER TABLE chunks ADD COLUMN embedding BLOB")
         self._conn.commit()
+
+    def _reindex_embeddings(self) -> None:
+        if not embeddings_enabled() or not model_available() or self._conn is None:
+            return
+        try:
+            rows = self._conn.execute("SELECT id, text FROM chunks WHERE embedding IS NULL").fetchall()
+            if not rows:
+                return
+            vectors = embed_passages([row[1] for row in rows])
+            for (chunk_id, _text), vector in zip(rows, vectors):
+                if len(vector) != VECTOR_DIM * 4:
+                    continue
+                self._conn.execute("UPDATE chunks SET embedding = ? WHERE id = ?", (vector, chunk_id))
+            self._conn.commit()
+        except Exception:
+            self._conn.rollback()
 
     def _seed(self) -> None:
         for workspace_id, name in DEFAULT_WORKSPACES:

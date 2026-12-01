@@ -62,7 +62,7 @@ docker compose up --build
 
 Compose starts the workbench, the blind router, the mock enclave, and the vault. The router and the vault do not receive `LLM_API_KEY`, `OPENAI_API_KEY`, or `CHUTES_API_KEY`. The vault process exits if one of those is present in its own environment. `./start.sh` strips them from the vault and the router even when `.env` sets them for the enclave.
 
-Open http://127.0.0.1:4317. Create the vault with a passphrase, unlock it, choose General, Legal, or Finance, and upload a PDF, DOCX, XLSX, or TXT file. A scanned PDF with no extractable text is rejected and is not indexed. Ask a question. The answer shows a source tag such as `acme-policy.pdf · p. 2`. `[Verified E2EE]` opens the audit drawer, including the chunk filename, location, `chunk_sha256`, and BM25 score that were encrypted for that turn.
+Open http://127.0.0.1:4317. Create the vault with a passphrase, unlock it, choose General, Legal, or Finance, and upload a PDF, DOCX, XLSX, or TXT file. A scanned PDF with no extractable text is rejected and is not indexed. Ask a question. The answer shows a source tag such as `acme-policy.pdf · p. 2`. `[Verified E2EE]` opens the audit drawer, including the retrieval mode, chunk filename, location, `chunk_sha256`, and the BM25, semantic, and fused scores that were encrypted for that turn.
 
 While the vault is locked, a question is not sent and the browser does not search a local copy of the documents.
 
@@ -70,7 +70,7 @@ While the vault is locked, a question is not sent and the browser does not searc
 
 `POST /vault/init` derives an Argon2id key from the passphrase, wraps a random 256-bit data key, and stores only the salt and the wrapped key in `data/vault/vault-meta.json`. It creates the SQLCipher database, seeds the General, Legal, and Finance workspaces, then locks before returning. `POST /vault/unlock` unwraps the key in memory. `POST /vault/lock` drops it and closes the database. Upload, list, and retrieve return `423 Locked` until the vault is unlocked.
 
-Original files are AES-256-GCM blobs under `data/vault/blobs/`, named by id. Chunk text, filenames, and the BM25 source text live only inside the SQLCipher database. Retrieval tokenizes normalized English words and exact identifiers such as `CANARY-8841`. `ENABLE_LOCAL_EMBEDDINGS` defaults to false. Turning it on does not call a network; this build still ranks with BM25.
+Original files are AES-256-GCM blobs under `data/vault/blobs/`, named by id. Chunk text, filenames, BM25 source text, and each chunk's normalized float32 embedding live only inside the SQLCipher database. There is no sidecar vector file. Retrieval tokenizes normalized English words and exact identifiers such as `CANARY-8841`. With `ENABLE_LOCAL_EMBEDDINGS=true` (the default) the vault also ranks `BAAI/bge-small-en-v1.5` with ONNX on CPU and fuses the two lists by reciprocal rank, `1 / (60 + rank)`. The model is loaded from `/app/models` in the image, or from `kb-vault/models` under `./start.sh`, with `HF_HUB_OFFLINE=1`. `ENABLE_LOCAL_EMBEDDINGS=false` ranks with BM25 only. Neither mode calls an embedding API.
 
 ## Blind router
 
@@ -111,6 +111,15 @@ One live check through the browser, the router, `8641`, and Chutes:
 export CHUTES_KEY_DIR=/home/xhu70/chutes-key
 ./scripts/verify-chutes-live.sh
 ```
+
+The four-service check also retrieves from the vault, then asks the live model for a canary and for a paraphrase of a clause that shares no keywords with the question:
+
+```bash
+export CHUTES_KEY_DIR=/home/xhu70/chutes-key
+./scripts/verify-full-e2e-chutes.sh
+```
+
+Without that directory the script exits `FAIL key-present` before Docker starts. It does not print the key.
 
 ## Verify
 

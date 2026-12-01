@@ -1,0 +1,160 @@
+#!/usr/bin/env bash
+# Four-service live check: workbench, kb-vault, blind router, and Chutes.
+# From the repo root on WSL:
+#   export CHUTES_KEY_DIR=/home/xhu70/chutes-key
+#   ./scripts/verify-full-e2e-chutes.sh
+# The key file is mounted read-only into 8641 and is never printed.
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$ROOT"
+
+CANARY="${CHUTES_LIVE_CANARY:-CANARY-LIVE-E2E-5521}"
+CLAUSE="The vendor's indemnification ceiling for direct damages is capped at \$250,000 per incident (Clause 9.2)."
+export CHUTES_MODEL="${CHUTES_MODEL:-google/gemma-4-31B-turbo-TEE}"
+export CHUTES_CHUTE_ID="${CHUTES_CHUTE_ID:-42ee92ba-a537-5a73-8741-876067750db7}"
+unset CHUTES_API_KEY CHUTES_KEY CHUTES_API_TOKEN || true
+
+if [[ -z "${CHUTES_KEY_DIR:-}" || ! -f "${CHUTES_KEY_DIR}/api-key" || ! -s "${CHUTES_KEY_DIR}/api-key" ]]; then
+  echo "FAIL key-present"
+  echo "Set CHUTES_KEY_DIR to a directory that contains a non-empty api-key file. The file is read only inside 8641."
+  exit 1
+fi
+CHUTES_KEY_DIR="$(cd "${CHUTES_KEY_DIR}" && pwd)"
+export CHUTES_KEY_DIR
+echo "PASS key-present"
+
+if docker info >/dev/null 2>&1; then
+  COMPOSE=(docker compose)
+elif sudo docker info >/dev/null 2>&1; then
+  COMPOSE=(sudo docker compose)
+else
+  echo "FAIL docker"
+  exit 1
+fi
+
+compose() {
+  "${COMPOSE[@]}" -f docker-compose.yml -f docker-compose.chutes.yml "$@"
+}
+
+compose up -d --build --wait
+
+names="$(compose exec -T blind-router printenv | awk -F= '/^(CHUTES_|LLM_API_KEY|OPENAI_API_KEY|TEE_KEY_SEED|TEE_PRIVATE_KEY)=/ {print $1}')"
+cpk="$(compose exec -T blind-router printenv | grep -c 'cpk_' || true)"
+if [[ -n "${names}" || "${cpk}" != "0" ]]; then
+  echo "FAIL router-has-no-chutes-key"
+  exit 1
+fi
+echo "PASS router-has-no-chutes-key"
+
+vault_names="$(compose exec -T kb-vault printenv | awk -F= '/^(CHUTES_|LLM_API_KEY|OPENAI_API_KEY)=/ {print $1}')"
+if [[ -n "${vault_names}" ]]; then
+  echo "FAIL vault-has-no-model-key"
+  exit 1
+fi
+echo "PASS vault-has-no-model-key"
+
+if compose exec -T tee-enclave-mock sh -c 'test -r /run/chutes-key/api-key && test -z "${CHUTES_API_KEY:-}"'; then
+  echo "PASS key-visible-to-8641"
+else
+  echo "FAIL key-visible-to-8641"
+  exit 1
+fi
+if compose exec -T tee-enclave-mock sh -c 'touch /run/chutes-key/.write-probe' >/dev/null 2>&1; then
+  echo "FAIL key-mount-read-only"
+  exit 1
+fi
+echo "PASS key-mount-read-only"
+
+PY="${ROOT}/kb-vault/.venv/bin/python"
+if [[ ! -x "$PY" ]]; then
+  python3 -m venv "$ROOT/kb-vault/.venv"
+  "$PY" -m pip install -r "$ROOT/kb-vault/requirements.txt"
+fi
+FIXTURE_DIR="$(mktemp -d)"
+trap 'rm -rf "$FIXTURE_DIR"' EXIT
+CHUTES_LIVE_CANARY="$CANARY" CLAUSE_TEXT="$CLAUSE" FIXTURE_DIR="$FIXTURE_DIR" "$PY" - <<'PY'
+import os
+from pathlib import Path
+import fitz
+from openpyxl import Workbook
+
+root = Path(os.environ["FIXTURE_DIR"])
+canary = os.environ["CHUTES_LIVE_CANARY"]
+clause = os.environ["CLAUSE_TEXT"]
+pdf = fitz.open()
+page = pdf.new_page()
+page.insert_text((72, 72), clause)
+pdf.save(root / "exposure.pdf")
+pdf.close()
+book = Workbook()
+sheet = book.active
+sheet.title = "Live_Codes"
+sheet.append(["Account", "Code"])
+sheet.append(["Reference", canary])
+book.save(root / "live-codes.xlsx")
+PY
+
+set +e
+E2E_PDF="$FIXTURE_DIR/exposure.pdf" E2E_XLSX="$FIXTURE_DIR/live-codes.xlsx" CHUTES_LIVE_CANARY="$CANARY" node scripts/verify-full-e2e-chutes.mjs
+ui=$?
+set -e
+
+scan_logs() {
+  local label="$1"
+  local haystack="$2"
+  local marker
+  local count
+  local bad=0
+  for marker in "$CANARY" "indemnification" "250,000" "Clause 9.2"; do
+    count="$(printf '%s' "$haystack" | grep -c -F "$marker" || true)"
+    if [[ "$count" != "0" ]]; then
+      echo "FAIL ${label} marker-count=${count}"
+      bad=1
+    fi
+  done
+  if [[ "$bad" == "0" ]]; then
+    echo "PASS ${label} count=0"
+  else
+    ui=1
+  fi
+}
+
+router_log="$(compose logs --no-color --tail 800 blind-router 2>&1 || true)"
+scan_logs "router-log" "$router_log"
+
+ledger="$(compose exec -T blind-router sh -c 'cat /data/anchor-ledger.json 2>/dev/null' || true)"
+if [[ -z "$ledger" ]]; then
+  echo "FAIL anchor-ledger-present"
+  ui=1
+else
+  scan_logs "anchor-ledger" "$ledger"
+fi
+
+vault_hits="$(compose exec -T -e "SCAN_CANARY=${CANARY}" kb-vault python - <<'PY'
+import os
+from pathlib import Path
+markers = [os.environ["SCAN_CANARY"].encode(), b"indemnification", b"250,000", b"Clause 9.2"]
+hits = 0
+root = Path("/data/vault")
+if not root.is_dir():
+    print("missing")
+    raise SystemExit
+for path in root.rglob("*"):
+    if not path.is_file():
+        continue
+    data = path.read_bytes()
+    for marker in markers:
+        if marker in data:
+            hits += 1
+print(hits)
+PY
+)"
+if [[ "$vault_hits" == "0" ]]; then
+  echo "PASS vault-plaintext count=0"
+else
+  echo "FAIL vault-plaintext count=${vault_hits}"
+  ui=1
+fi
+
+exit "$ui"

@@ -53,6 +53,9 @@ type Provenance = {
   location: string;
   chunk_sha256: string;
   bm25_score: number;
+  semantic_score: number;
+  score: number;
+  retrieval_mode: string;
 };
 
 type Audit = {
@@ -63,6 +66,10 @@ type Audit = {
   anchorStatus: "verified" | "mismatch" | "missing";
   inferenceLabel: string;
   provenance: Provenance[];
+  provider: "chutes" | "mock";
+  fallback: boolean;
+  promptTokens?: number;
+  completionTokens?: number;
 };
 
 type UserItem = { id: string; role: "user"; content: string };
@@ -147,8 +154,23 @@ function provenanceOf(chunks: RetrievedChunk[]): Provenance[] {
     filename: chunk.filename,
     location: chunk.location,
     chunk_sha256: chunk.chunk_sha256,
-    bm25_score: chunk.score,
+    bm25_score: chunk.bm25_score ?? chunk.score,
+    semantic_score: chunk.semantic_score ?? 0,
+    score: chunk.score,
+    retrieval_mode: chunk.retrieval_mode === "hybrid" ? "hybrid" : "bm25",
   }));
+}
+
+function retrievalModeLabel(mode: string | undefined) {
+  return mode === "hybrid" ? "Hybrid: BM25 + Local ONNX" : "BM25 only";
+}
+
+function usageCounts(payload: unknown): { prompt?: number; completion?: number } {
+  if (!payload || typeof payload !== "object") return {};
+  const usage = (payload as { usage?: { prompt_tokens?: unknown; completion_tokens?: unknown } }).usage;
+  const prompt = typeof usage?.prompt_tokens === "number" ? usage.prompt_tokens : undefined;
+  const completion = typeof usage?.completion_tokens === "number" ? usage.completion_tokens : undefined;
+  return { prompt, completion };
 }
 
 export function App() {
@@ -478,6 +500,7 @@ export function App() {
           "X-Request-Id": crypto.randomUUID(),
         },
         body: raw,
+        signal: AbortSignal.timeout(180000),
       });
       if (response.status === 409 || response.status === 503) {
         setChutesSession(null);
@@ -510,6 +533,7 @@ export function App() {
       }
       const opened = await decryptE2eeResponse(b64ToBytes(data.ciphertext), sealed.responseSecretKey);
       const content = e2eeCompletionText(opened);
+      const usage = usageCounts(opened);
       const requestSha256 = await sha256Hex(ciphertext);
       const responseSha256 = await sha256Hex(data.ciphertext);
       const record = chutesForwardRecord({
@@ -538,6 +562,10 @@ export function App() {
         anchorStatus,
         inferenceLabel: `Chutes · ${session.model} · instance ${session.instanceId} · Intel TDX DCAP UpToDate · NVIDIA GPU passed`,
         provenance: provenanceOf(chunks),
+        provider: "chutes",
+        fallback: false,
+        promptTokens: usage.prompt,
+        completionTokens: usage.completion,
       };
       setConversations((current) =>
         current.map((conversation) =>
@@ -601,6 +629,7 @@ export function App() {
           "X-Request-Id": crypto.randomUUID(),
         },
         body: raw,
+        signal: AbortSignal.timeout(180000),
       });
       const data = (await response.json()) as {
         error?: string;
@@ -660,6 +689,8 @@ export function App() {
         anchorStatus,
         inferenceLabel: inferenceLabel(receipt.body),
         provenance: provenanceOf(chunks),
+        provider: "mock",
+        fallback: true,
       };
       setConversations((current) =>
         current.map((conversation) =>
@@ -1109,19 +1140,26 @@ export function App() {
             <section>
               <h2 className="text-xs tracking-wide text-[#8a867c]">Retrieved chunk provenance</h2>
               {shownAudit?.provenance.length ? (
-                <ul data-testid="chunk-provenance" className="mt-2 space-y-2">
-                  {shownAudit.provenance.map((row) => (
-                    <li key={row.chunk_sha256} data-testid="chunk-provenance-row" className="rounded-xl bg-[#f7f6f3] px-3 py-2 text-[12px] leading-5">
-                      <p>
-                        {row.filename} · {row.location}
-                      </p>
-                      <p data-testid="chunk-sha" className="break-all font-mono text-[#3f3d38]">
-                        {row.chunk_sha256}
-                      </p>
-                      <p data-testid="bm25-score">bm25 {row.bm25_score}</p>
-                    </li>
-                  ))}
-                </ul>
+                <>
+                  <p data-testid="retrieval-mode" className="mt-2 text-[13px] text-[#3f3d38]">
+                    Retrieval Mode {retrievalModeLabel(shownAudit.provenance[0]?.retrieval_mode)}
+                  </p>
+                  <ul data-testid="chunk-provenance" className="mt-2 space-y-2">
+                    {shownAudit.provenance.map((row) => (
+                      <li key={row.chunk_sha256} data-testid="chunk-provenance-row" className="rounded-xl bg-[#f7f6f3] px-3 py-2 text-[12px] leading-5">
+                        <p>
+                          {row.filename} · {row.location}
+                        </p>
+                        <p data-testid="chunk-sha" className="break-all font-mono text-[#3f3d38]">
+                          {row.chunk_sha256}
+                        </p>
+                        <p data-testid="bm25-score">
+                          bm25 {row.bm25_score} · semantic {row.semantic_score} · fused {row.score}
+                        </p>
+                      </li>
+                    ))}
+                  </ul>
+                </>
               ) : (
                 <p data-testid="chunk-provenance" className="mt-2 text-[13px] text-[#6f6b62]">
                   No passages were retrieved for this turn.
@@ -1145,7 +1183,14 @@ export function App() {
             </section>
             <section>
               <h2 className="text-xs tracking-wide text-[#8a867c]">Inference source</h2>
-              <p data-testid="inference-source" className="mt-1 text-[13px]">
+              <p
+                data-testid="inference-source"
+                data-provider={shownAudit?.provider || (channelMode === "chutes" ? "chutes" : "mock")}
+                data-fallback={shownAudit ? (shownAudit.fallback ? "true" : "false") : "true"}
+                data-prompt-tokens={shownAudit?.promptTokens ?? ""}
+                data-completion-tokens={shownAudit?.completionTokens ?? ""}
+                className="mt-1 text-[13px]"
+              >
                 {inferenceText}
               </p>
             </section>

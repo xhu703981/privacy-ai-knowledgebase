@@ -242,6 +242,7 @@ async function forwardChutes(req, res, tenant, body) {
         "X-Request-Id": requestId,
       },
       body: req.rawBody,
+      signal: AbortSignal.timeout(180000),
     });
   } catch (error) {
     console.error(`[BLIND-ROUTER] Upstream enclave is unreachable: ${error.message}`);
@@ -377,6 +378,7 @@ app.post("/v1/chat/completions", async (req, res) => {
       },
       // rawBody is the client bytes, not a re-serialized object.
       body: req.rawBody,
+      signal: AbortSignal.timeout(180000),
     });
   } catch (error) {
     console.error(`[BLIND-ROUTER] Upstream enclave is unreachable: ${error.message}`);
