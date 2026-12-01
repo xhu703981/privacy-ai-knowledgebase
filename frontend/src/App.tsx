@@ -1064,6 +1064,7 @@ export function App() {
                   aria-label="Upload a document"
                   className="sr-only"
                   type="file"
+                  multiple
                   accept=".pdf,.docx,.xlsx,.csv,.txt,.md,application/pdf,text/plain"
                   onChange={(event) => {
                     void onUpload(event.target.files);
@@ -1136,6 +1137,11 @@ export function App() {
               <p data-testid="attestation-claim" className="text-[13px] text-[#3f3d38]">
                 {hardware.claim}
               </p>
+              {channelMode === "chutes" ? (
+                <p data-testid="accepted-instance" className="mt-2 break-all font-mono text-[12px] leading-5">
+                  {chutesSession?.instanceId || "No accepted instance"}
+                </p>
+              ) : null}
             </section>
             <section>
               <h2 className="text-xs tracking-wide text-[#8a867c]">Retrieved chunk provenance</h2>

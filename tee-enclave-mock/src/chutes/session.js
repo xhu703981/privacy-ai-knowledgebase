@@ -255,6 +255,11 @@ export async function verifyChutesChannel(attestationNonce) {
   }
 
   const accepted = instances.filter((item) => item.accepted).length;
+  for (const item of instances) {
+    if (item.accepted && item.instanceId) {
+      console.log(`[TEE][CHUTES] accepted-instance ${item.instanceId}`);
+    }
+  }
   console.log(
     `[TEE][CHUTES] verify model=${catalog.model} chute=${catalog.chuteId} discovered=${discovery.instances.length} failedList=${failed.size} accepted=${accepted} key not logged, user content not decrypted`,
   );

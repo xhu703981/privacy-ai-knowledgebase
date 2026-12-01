@@ -3,6 +3,7 @@
  * The shell starts the stack and passes fixture paths. This file does not read the API key.
  */
 import fs from "node:fs";
+import path from "node:path";
 import { chromium } from "playwright";
 
 const web = process.env.WEB_URL || "http://127.0.0.1:4317";
@@ -62,8 +63,16 @@ async function unlockAndUpload() {
   await page.getByRole("button", { name: "Close vault" }).click();
   await page.getByTestId("workspace-select").selectOption("general");
   await page.getByTestId("vault-status").click();
-  await page.getByTestId("vault-upload").setInputFiles([pdfPath, xlsxPath]);
-  await page.locator('[data-testid="vault-doc"]').nth(1).waitFor({ timeout: 60000 });
+  for (const filePath of [pdfPath, xlsxPath]) {
+    const name = path.basename(filePath);
+    const before = await page.locator('[data-testid="vault-doc"]').count();
+    await page.getByTestId("vault-upload").setInputFiles(filePath);
+    await page.locator('[data-testid="vault-doc"]').nth(before).waitFor({ timeout: 90000 });
+    const listed = await page.locator('[data-testid="vault-doc"]').allInnerTexts();
+    if (!listed.some((text) => text.includes(name))) {
+      throw new Error(`upload was not indexed: ${name}`);
+    }
+  }
   await page.getByRole("button", { name: "Close vault" }).click();
 }
 
@@ -105,6 +114,10 @@ try {
   report(attested && drawer.includes("NVIDIA GPU: ran and passed"), "gpu-attestation");
   report(attested && drawer.includes("the browser recomputed the same value"), "report-data-binding");
   report(attested && modelNamed && !drawer.toLowerCase().includes("mock-v1"), "live-model", modelNamed ? "google/gemma-4-31B-turbo-TEE" : "model-missing");
+  const acceptedText = (await page.getByTestId("accepted-instance").innerText()).trim();
+  const acceptedId = acceptedText.match(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i)?.[0] || "";
+  report(attested && Boolean(acceptedId), "accepted-instance", acceptedId || acceptedText);
+  console.log(`accepted-instance ${acceptedId || "missing"}`);
   await page.getByRole("button", { name: "Close" }).click();
 
   if (!attested) {

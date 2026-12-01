@@ -123,11 +123,31 @@ scan_logs() {
 router_log="$(compose logs --no-color --tail 800 blind-router 2>&1 || true)"
 scan_logs "router-log" "$router_log"
 
-ledger="$(compose exec -T blind-router sh -c 'cat /data/anchor-ledger.json 2>/dev/null' || true)"
-if [[ -z "$ledger" ]]; then
-  echo "FAIL anchor-ledger-present"
+tee_log="$(compose logs --no-color --tail 800 tee-enclave-mock 2>&1 || true)"
+ids="$(printf '%s\n' "$tee_log" | sed -n 's/.*accepted-instance \([0-9a-fA-F-]\{36\}\).*/\1/p' | sort -u)"
+if [[ -n "$ids" ]]; then
+  while IFS= read -r id; do
+    echo "accepted-instance ${id}"
+  done <<< "$ids"
+else
+  echo "accepted-instance none"
+fi
+
+# The ledger file is created on the first anchor write. A missing file before any chat is not an anchor failure.
+ledger_bytes="$(compose exec -T blind-router sh -c 'if [ -f /data/anchor-ledger.json ]; then wc -c < /data/anchor-ledger.json; else echo MISSING; fi' || echo MISSING)"
+ledger_bytes="$(printf '%s' "$ledger_bytes" | tr -d '[:space:]')"
+if [[ "$ledger_bytes" == "MISSING" || -z "$ledger_bytes" ]]; then
+  if [[ "$ui" == "0" ]]; then
+    echo "FAIL anchor-ledger-present reason=file-missing after the chat completed"
+    ui=1
+  else
+    echo "NOTE anchor-ledger-present reason=file-missing chat-did-not-finish. The ledger is written on the first anchor, not at process start."
+  fi
+elif [[ "$ledger_bytes" == "0" ]]; then
+  echo "FAIL anchor-ledger-present reason=empty"
   ui=1
 else
+  ledger="$(compose exec -T blind-router sh -c 'cat /data/anchor-ledger.json' || true)"
   scan_logs "anchor-ledger" "$ledger"
 fi
 

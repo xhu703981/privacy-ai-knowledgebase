@@ -14,7 +14,7 @@ When `TEE_PROVIDER=chutes`, the workbench must not use the demo enclave key. The
 
 - The default `./start.sh` launch is the demo enclave, not Chutes. This path is reached by the workbench seeing `channel: "chutes"` from `8641`.
 - The red capsule is `Circuit breaker open`. The question box and the scenario cards stay disabled.
-- Open the capsule to read Intel TDX and NVIDIA status. That drawer must not say the demo stub or `mock-v1` is the Chutes result.
+- Open the capsule to read Intel TDX and NVIDIA status. That drawer must not say the demo stub or `mock-v1` is the Chutes result. `[data-testid="accepted-instance"]` shows the instance id `8641` accepted. The enclave log line is `accepted-instance <id>` and contains no key and no document text.
 
 ## Driving it with Playwright
 
