@@ -4,16 +4,16 @@ Each enclave response carries an Ed25519 zero-retention receipt. The workbench c
 
 ## Sub-features
 
-- `receipt-mark` renders `[已通过防窃听验签]` under the answer only when verification succeeded.
+- `receipt-mark` renders `[Verified E2EE]` under the answer only when verification succeeded.
 - `receipt-withhold` shows `[data-testid="answer-withheld"]` instead of the answer text when verification fails.
-- `anchor-show` shows the tx hash, `校验通过`, and the simulated-anchor label in the auditor drawer.
+- `anchor-show` shows the tx hash, `Verified`, and the simulated-anchor label in the Security & Audit drawer.
 - `anchor-mismatch` reports `mismatch` when the stored receipt hash is not the hash of the receipt the browser verified.
 
 ## How to get to it (user POV)
 
 - Send a question after the green capsule is on, the same way as encrypted chat.
-- Read `[已通过防窃听验签]` under the answer.
-- Click that mark, or click the capsule, to open 「安全核对」.
+- Read `[Verified E2EE]` under the answer.
+- Click that mark, or click the capsule, to open Security & Audit.
 
 ## Driving it with Playwright
 
@@ -23,10 +23,10 @@ Preconditions:
 - The badge is `data-state="verified"`.
 - No `CHAIN_PRIVATE_KEY` is set, so the anchor mode is simulated.
 
-- **Verify the visible mark.** After the finance scenario send, `[data-testid="receipt-mark"]` is `data-state="verified"` and its text is `[已通过防窃听验签]`. The answer text is still visible.
-- **Open the drawer.** Click `[data-testid="receipt-mark"]`. `[data-testid="auditor-drawer"]` is visible. `[data-testid="hardware-fingerprint"]` is 64 hex characters. `[data-testid="anchor-tx"]` matches `0x` plus 64 hex characters. `[data-testid="anchor-status"]` contains `校验通过`. `[data-testid="anchor-mode"]` contains `模拟`. `[data-testid="inference-source"]` contains `演示存根`.
+- **Verify the visible mark.** After the finance scenario send, `[data-testid="receipt-mark"]` is `data-state="verified"` and its text is `[Verified E2EE]`. The answer text is still visible.
+- **Open the drawer.** Click `[data-testid="receipt-mark"]`. `[data-testid="auditor-drawer"]` is visible. `[data-testid="hardware-fingerprint"]` is 64 hex characters. `[data-testid="anchor-tx"]` matches `0x` plus 64 hex characters. `[data-testid="anchor-status"]` contains `Verified`. `[data-testid="anchor-mode"]` contains `simulated`. `[data-testid="inference-source"]` contains `Demo stub`. `[data-testid="chunk-sha"]` is the retrieved chunk hash.
 - **Bind the anchor.** `GET /v1/anchors/:receiptId` with the demo bearer returns the same tx hash. `compareAnchor` from `shared/protocol.js` returns `verified` for that record and `mismatch` when `receiptSha256` is replaced with a different 64-hex string.
-- **Read the ledger.** The anchor ledger file does not contain `青岚` and does not contain the ciphertext prefix.
+- **Read the ledger.** The anchor ledger file does not contain `CANARY-FINANCE-5501` and does not contain the ciphertext prefix.
 - **Proof.** Save `drawer.png` and `drawer.aria.txt`. The router excerpt includes an `[ANCHOR]` line whose `tx=` matches the drawer.
 
 ## Gotchas

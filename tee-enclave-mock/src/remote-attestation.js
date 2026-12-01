@@ -47,7 +47,7 @@ export async function fetchRemoteAttestation() {
     if (target.key) headers.Authorization = `Bearer ${target.key}`;
     const response = await fetch(full, { headers, signal: AbortSignal.timeout(4000) });
     if (!response.ok) {
-      console.warn(`[TEE][ATTESTATION] 远程证明返回 HTTP ${response.status}，回退 mock-v1。未记录响应体。`);
+      console.warn(`[TEE][ATTESTATION] Remote attestation returned HTTP ${response.status}. Fell back to mock-v1. The response body was not logged.`);
       return { status: "fallback", source: "mock-v1", reason: "remote-http" };
     }
     const report = await response.json();
@@ -55,11 +55,11 @@ export async function fetchRemoteAttestation() {
       typeof report?.workload_keyset_digest === "string" ? report.workload_keyset_digest.slice(0, 128) : "";
     const teeType = String(report?.attestation?.tee_type || report?.tee_type || "remote").slice(0, 64);
     console.log(
-      `[TEE][ATTESTATION] 已取回远程证明 source=${target.source} tee=${teeType}。加密通道仍使用演示飞地密钥，未把远程报告当作验签根。`,
+      `[TEE][ATTESTATION] Fetched a remote report source=${target.source} tee=${teeType}. The encryption channel still uses the demo enclave key. The remote report is not the verification root.`,
     );
     return { status: "fetched", source: target.source, teeType, digest, nonce };
   } catch {
-    console.warn("[TEE][ATTESTATION] 远程证明不可用，回退 mock-v1。");
+    console.warn("[TEE][ATTESTATION] Remote attestation is unavailable. Fell back to mock-v1.");
     return { status: "fallback", source: "mock-v1", reason: "remote-unavailable" };
   }
 }

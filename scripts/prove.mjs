@@ -195,7 +195,7 @@ await page.waitForFunction(
   () => document.querySelector('[data-testid="security-badge"]')?.getAttribute("data-state") === "failed",
 );
 const tamperReason = await page.getByTestId("security-badge").innerText();
-assert(tamperReason.includes("已熔断"), `页面篡改后熔断：${tamperReason}`);
+assert(tamperReason.includes("Circuit breaker open"), `页面篡改后熔断：${tamperReason}`);
 assert(await page.getByTestId("chat-input").isDisabled(), "篡改后输入框禁用");
 await page.screenshot({ path: path.join(evidence, "02-tampered-attestation.png") });
 await page.unroute("**/v1/attestation");
@@ -205,9 +205,29 @@ await page.waitForFunction(
 );
 const wrongReason = wrongPinVerdict.reason;
 
-await page.getByTestId("file-input").setInputFiles(path.join(root, "samples", "acme-travel-policy.txt"));
-await page.getByTestId("kb-file").waitFor();
-await page.getByTestId("chat-input").fill("差旅报销的特殊代号和审批人分别是什么？");
+const uiCanary = "CANARY-FINANCE-5501";
+const uiFixture = path.join(evidence, "finance-note.txt");
+fs.writeFileSync(uiFixture, "Finance reference code CANARY-FINANCE-5501 is recorded for the Q4 close.\n");
+await page.getByTestId("vault-status").click();
+await page.getByTestId("vault-modal").waitFor();
+if (await page.getByTestId("vault-init").count()) {
+  await page.getByTestId("vault-passphrase").fill("vault-demo-passphrase");
+  await page.getByTestId("vault-init").click();
+  await page.getByTestId("vault-unlock").waitFor({ timeout: 15000 });
+}
+if (await page.getByTestId("vault-unlock").count()) {
+  await page.getByTestId("vault-passphrase").fill("vault-demo-passphrase");
+  await page.getByTestId("vault-unlock").click();
+}
+await page.getByTestId("vault-lock").waitFor({ timeout: 15000 });
+await page.getByRole("button", { name: "Close vault" }).click();
+await page.getByTestId("workspace-select").selectOption("finance");
+await page.waitForFunction(() => document.querySelector("#workspace-select")?.value === "finance");
+await page.getByTestId("vault-status").click();
+await page.getByTestId("vault-upload").setInputFiles(uiFixture);
+await page.locator('[data-testid="vault-doc"]').first().waitFor({ timeout: 15000 });
+await page.getByRole("button", { name: "Close vault" }).click();
+await page.getByTestId("chat-input").fill("Which finance reference code is recorded?");
 await page.getByTestId("send-button").click();
 await page.getByTestId("assistant-text").waitFor({ timeout: 20000 });
 
@@ -220,20 +240,20 @@ const snippet = await page.getByTestId("plaintext-compare").innerText();
 const preview = await page.getByTestId("ciphertext-compare").innerText();
 await page.screenshot({ path: path.join(evidence, "04-auditor-drawer.png") });
 
-assert(answer.includes(canary) && answer.includes(approver), "页面解开的回答包含检索到的代号和审批人");
+assert(answer.includes(uiCanary), "页面解开的回答包含检索到的代号");
 assert(!answer.includes(distractor), "未命中的食堂段落没有进入加密提示词");
-assert(snippet.includes(canary), "核对抽屉展示了加密前的命中片段");
-assert(!preview.includes(canary) && !preview.includes(approver), "核对抽屉的密文栏没有明文");
+assert(snippet.includes(uiCanary), "核对抽屉展示了加密前的命中片段");
+assert(!preview.includes(uiCanary), "核对抽屉的密文栏没有明文");
 assert(receiptState === "verified", "页面回执标记为已验证");
 assert(networkBodies.length === 1, "浏览器只发出了一次聊天请求");
 const network = networkBodies[0];
-assert(!network.includes(canary) && !network.includes(approver) && !network.includes("差旅报销"), "F12 请求体没有明文");
+assert(!network.includes(uiCanary) && !network.includes("finance reference"), "F12 请求体没有明文");
 const networkJson = JSON.parse(network);
 assert(typeof networkJson.messages === "string" && networkJson.stream === false, "F12 里 messages 是密文字符串");
 fs.writeFileSync(path.join(evidence, "browser-network-request.json"), `${JSON.stringify(networkJson, null, 2)}\n`);
 
 const routerLogAfter = fs.readFileSync(path.join(root, ".run", "router.log"), "utf8");
-assert(!routerLogAfter.includes(canary) && !routerLogAfter.includes("番茄牛腩"), "UI 请求之后路由日志仍然没有文档原文");
+assert(!routerLogAfter.includes(uiCanary) && !routerLogAfter.includes("番茄牛腩"), "UI 请求之后路由日志仍然没有文档原文");
 assert(routerLogAfter.includes(networkJson.messages.slice(0, 48)), "路由日志头部与浏览器发出的密文一致");
 
 fs.writeFileSync(

@@ -1,7 +1,7 @@
 ======== 盲路由演示日志 / BLIND COURIER ========
 [BLIND-ROUTER][CIPHERTEXT-ONLY] 我收到的 messages 是 Base64 密文。我没有私钥，不能也不打算解密。
-[BLIND-ROUTER][CIPHERTEXT-ONLY] tenant=demo-enterprise requestId=3bf1ec1a-de19-4155-aded-2719093f9368 model=deepseek-chat bytes=784 sha256=c2b1acc41da724b8d33fafed3c353df0559fe3a66499aa29d077ff3c4721a185 head=QxDfe/doJw0GMfclG38jht7y3WeYNlAZmzcTEgiqw7YHfzhz…
+[BLIND-ROUTER][CIPHERTEXT-ONLY] tenant=demo-enterprise requestId=2d656b55-eb7d-4238-ae6a-977fbc38942c model=deepseek-chat bytes=1516 sha256=c8b2386b80f2df39049700bfc772c388df8d4843db6aa800bcc9d2ad5f9964bc head=f8py/POYlKMCWmklsrc5t4ML6zT9x40N8AqQIwZsuFim+5E+…
 [BLIND-ROUTER][CIPHERTEXT-ONLY] 若上一行 head 能被读成中文问题或文档原文，则本演示失败。
 ==============================================
-[BLIND-ROUTER][CIPHERTEXT-ONLY] 已原样回传飞地响应 bytes=1547 累计请求=6。响应体未解密。
-[BLIND-ROUTER][ANCHOR] receipt=8cf9dbf0-14c6-499e-a986-e0eb86697a9d sha256=7a845e32927daf1c9d082f257f9d039f14a1725a0ef4da17030864580343d747 mode=simulated tx=0xbfc673c7dbbe665f85db285b916c0d9219bf1573227ee98ba2b5fa680a399d80 账本只记录摘要，不含明文也不含密文。
+[BLIND-ROUTER][CIPHERTEXT-ONLY] 已原样回传飞地响应 bytes=1643 累计请求=2。响应体未解密。
+[BLIND-ROUTER][ANCHOR] receipt=56bf0662-d3bd-4613-894b-7ed04f7ff372 sha256=3ee713d193c21ce5e6ba55d37a6d35672996a43f59ab930cef7ef3c2facd3a5e mode=simulated tx=0xad22dc734b30e9e884469a2af6810c34ddddb15e23fb00664c275cbf0b8239b9 The ledger records the digest only. No plaintext and no ciphertext.

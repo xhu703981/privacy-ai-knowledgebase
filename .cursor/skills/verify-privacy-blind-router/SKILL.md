@@ -25,8 +25,9 @@ Ready means all three respond, not merely that a process exists:
 
 - `curl -sf http://127.0.0.1:8641/health` returns `"service":"tee-enclave-mock"` and `"holdsPrivateKey":true`
 - `curl -sf http://127.0.0.1:8640/health` returns `"holdsPrivateKey":false` and `"plaintextLogged":false`
-- `curl -sf http://127.0.0.1:4317/` returns HTML containing `盲路由工作台`
-- `.run/router.log` contains `启动自检通过：本进程没有飞地私钥`
+- `curl -sf http://127.0.0.1:4317/` returns HTML containing `Privacy AI Blind Router`
+- `.run/router.log` contains `Startup check passed: this process has no enclave private key`
+- `curl -sf http://127.0.0.1:8642/health` returns the kb-vault service. Doctor also requires `VAULT_PID` and port `8642`.
 
 The demo API key is `sk-demo-blind-router`. It is not shown on the workbench. No `LLM_API_KEY` is required. The enclave answers with the business-Chinese stub. Default seed is `privacy-ai-blind-router-demo-v1`; the workbench pins `trust/pinned-public.json`.
 
@@ -40,7 +41,7 @@ Run before driving, and whenever a page or request looks wrong:
 .cursor/skills/verify-privacy-blind-router/scripts/doctor.sh
 ```
 
-Doctor is read-only. It checks that the PIDs in `.run/instance.env` are alive, that 4317 / 8640 / 8641 belong to this run's recorded ports, that the router reports `holdsPrivateKey: false`, that the enclave health endpoint is up, that the workbench HTML contains `盲路由工作台`, and that `trust/pinned-public.json` exists. It exits non-zero when any check fails. Do not drive a stack doctor rejects.
+Doctor is read-only. It checks that the PIDs in `.run/instance.env` are alive, that 4317 / 8640 / 8641 / 8642 belong to this run's recorded ports, that the router reports `holdsPrivateKey: false`, that the enclave and kb-vault health endpoints are up, that the workbench HTML contains `Privacy AI Blind Router`, and that `trust/pinned-public.json` exists. It exits non-zero when any check fails. Do not drive a stack doctor rejects. The knowledge-base drive is `./scripts/verify-kb-vault.sh`. Its browser round trip uses the mock enclave when no Chutes key is configured.
 
 ## Drive
 
@@ -54,8 +55,8 @@ The helper covers the commercial path in one run:
 
 1. Adapter fallback: `MOCK_MODE=true` does not call upstream; Phala and NEAR without credentials fall back to the stub; a dead attestation URL is `fallback`, not `fetched`.
 2. The security badge is green and the question box is enabled. After the attestation public key is altered, the badge is red and the question box is disabled.
-3. `samples/acme-travel-policy.txt` is uploaded and 「财务制度问答」 is sent. `青岚-7741` is in the answer and absent from the router log and the POST body.
-4. The auditor drawer shows a `0x` anchor hash and `校验通过`. A flipped receipt hash is reported as a mismatch by `compareAnchor`.
+3. The vault is unlocked, `CANARY-FINANCE-5501` is uploaded to Finance, and Financial Sheet Lookup is sent. The canary is in the answer and absent from the router log and the POST body.
+4. The auditor drawer shows a `0x` anchor hash and `Verified`. A flipped receipt hash is reported as a mismatch by `compareAnchor`.
 
 Preconditions the helper assumes:
 
@@ -84,7 +85,7 @@ node scripts/chutes-verify.test.mjs
 node .cursor/skills/verify-privacy-blind-router/scripts/drive-chutes-fuse.mjs
 ```
 
-The unit test checks the documented `report_data` hash, the fail-closed gate, the ML-KEM request and response blobs, and that the router exits when it sees a `cpk_` value without printing it. The browser drive intercepts `/v1/channel` and `/v1/chutes/verify`. A matching quote with DCAP not run, an instance in `failed_instance_ids`, and a helper that claims `UpToDate` with a mismatched `report_data` must all stay on `⚠️ 安全环境异常·已熔断` with the question box disabled and no chat POST. Evidence goes to `evidence/chutes-fuse/`. A live encrypted inference is not part of this drive. Do not invent a Chutes API key to make the capsule green.
+The unit test checks the documented `report_data` hash, the fail-closed gate, the ML-KEM request and response blobs, and that the router exits when it sees a `cpk_` value without printing it. The browser drive intercepts `/v1/channel` and `/v1/chutes/verify`. A matching quote with DCAP not run, an instance in `failed_instance_ids`, and a helper that claims `UpToDate` with a mismatched `report_data` must all stay on `Circuit breaker open` with the question box disabled and no chat POST. Evidence goes to `evidence/chutes-fuse/`. A live encrypted inference is not part of this drive. Do not invent a Chutes API key to make the capsule green.
 
 Cleanup must not delete this directory or `evidence/chutes-fuse/`. Older evidence under `evidence/e2ee-chat/` is left in place.
 

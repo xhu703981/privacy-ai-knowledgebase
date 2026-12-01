@@ -122,7 +122,7 @@ try {
   );
   const badge = page.getByTestId("security-badge");
   const badgeText = await badge.innerText();
-  if (!badgeText.includes("已熔断")) fail(`shape-valid fixture did not fuse: ${badgeText}`);
+  if (!badgeText.includes("Circuit breaker open")) fail(`shape-valid fixture did not fuse: ${badgeText}`);
   if ((await badge.getAttribute("data-channel")) !== "chutes") fail("badge is not marked as the Chutes channel");
   if (await page.getByTestId("chat-input").isEnabled()) fail("question box stayed enabled");
   if (await page.getByTestId("send-button").isEnabled()) fail("send stayed enabled");
@@ -131,15 +131,15 @@ try {
   await badge.click();
   await page.getByTestId("auditor-drawer").waitFor();
   const drawerText = await page.getByTestId("auditor-drawer").innerText();
-  if (!drawerText.includes("密码学证明未通过")) fail("drawer did not say attestation failed");
-  if (drawerText.includes("DCAP 已通过") || drawerText.includes("密码学证明已通过")) fail("drawer claimed a cryptographic pass");
-  if (drawerText.includes("mock-v1") || drawerText.includes("演示存根") || drawerText.includes(mockFingerprint)) {
+  if (!drawerText.includes("Cryptographic attestation did not pass")) fail("drawer did not say attestation failed");
+  if (drawerText.includes("GPU attestation passed") || drawerText.includes("cryptographic attestation passed")) fail("drawer claimed a cryptographic pass");
+  if (drawerText.includes("mock-v1") || drawerText.includes("Demo stub") || drawerText.includes(mockFingerprint)) {
     fail("drawer presented the demo enclave as Chutes");
   }
   if (!drawerText.includes("Intel TDX") || !drawerText.includes("NVIDIA")) fail("drawer omitted TDX or GPU status");
   await page.screenshot({ path: path.join(evidence, "drawer.png") });
   fs.writeFileSync(path.join(evidence, "drawer.aria.txt"), `${await page.locator("body").ariaSnapshot()}\n`);
-  await page.getByRole("button", { name: "关闭" }).click();
+  await page.getByRole("button", { name: "Close" }).click();
 
   mode = "mismatch";
   await page.reload();
@@ -149,16 +149,16 @@ try {
     { timeout: 15000 },
   );
   const mismatchText = await page.getByTestId("security-badge").innerText();
-  if (!mismatchText.includes("已熔断")) fail("helper UpToDate claim with a bad binding lit or left the shield");
+  if (!mismatchText.includes("Circuit breaker open")) fail("helper UpToDate claim with a bad binding lit or left the shield");
   if (await page.getByTestId("chat-input").isEnabled()) fail("question box enabled after a binding mismatch");
   await page.screenshot({ path: path.join(evidence, "fused-binding.png") });
   await page.getByTestId("security-badge").click();
   await page.getByTestId("auditor-drawer").waitFor();
   const mismatchDrawer = await page.getByTestId("auditor-drawer").innerText();
-  if (mismatchDrawer.includes("DCAP 已通过") || mismatchDrawer.includes("密码学证明已通过") || mismatchDrawer.includes("mock-v1")) {
+  if (mismatchDrawer.includes("GPU attestation passed") || mismatchDrawer.includes("cryptographic attestation passed") || mismatchDrawer.includes("mock-v1")) {
     fail("binding mismatch was described as a passed attestation");
   }
-  if (!mismatchDrawer.includes("不一致") && !mismatchDrawer.includes("未接受")) fail("drawer did not mention the rejected binding");
+  if (!mismatchDrawer.includes("does not match") && !mismatchDrawer.includes("did not accept")) fail("drawer did not mention the rejected binding");
   await page.screenshot({ path: path.join(evidence, "drawer-binding.png") });
   if (chatPosts !== 0) fail(`fused Chutes page sent ${chatPosts} chat request(s)`);
 

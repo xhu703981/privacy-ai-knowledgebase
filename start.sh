@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 本地一键启动：飞地、盲路由、工作台。
+# One-command local start: vault, enclave, blind router, workbench.
 #   ./start.sh            前台运行，Ctrl+C 只结束本次启动的进程
 #   ./start.sh --detach   后台运行，PID 写到 .run/
 #   ./start.sh --docker   等价于 docker compose up --build
@@ -27,11 +27,13 @@ fi
 export TEE_KEY_SEED="${TEE_KEY_SEED:-privacy-ai-blind-router-demo-v1}"
 export DEMO_API_KEY="${DEMO_API_KEY:-sk-demo-blind-router}"
 export TENANT_ID="${TENANT_ID:-demo-enterprise}"
-export TENANT_NAME="${TENANT_NAME:-演示企业}"
+export TENANT_NAME="${TENANT_NAME:-Acme}"
 export TEE_PROVIDER="${TEE_PROVIDER:-mock}"
 PORT_TEE="${TEE_PORT:-8641}"
 PORT_ROUTER="${ROUTER_PORT:-8640}"
+PORT_VAULT="${VAULT_PORT:-8642}"
 PORT_WEB="${FRONTEND_PORT:-4317}"
+export VAULT_DIR="${VAULT_DIR:-$ROOT/data/vault}"
 export PIN_FILE="${PIN_FILE:-$ROOT/trust/pinned-public.json}"
 export USAGE_FILE="${USAGE_FILE:-$ROOT/data/usage.json}"
 export ANCHOR_LEDGER="${ANCHOR_LEDGER:-$ROOT/data/anchor-ledger.json}"
@@ -52,15 +54,15 @@ port_open() {
   ' "$1"
 }
 
-if port_open "$PORT_TEE" || port_open "$PORT_ROUTER" || port_open "$PORT_WEB"; then
-  echo "端口 ${PORT_TEE} / ${PORT_ROUTER} / ${PORT_WEB} 已被占用。若是上次演示，先运行 ./scripts/stop.sh" >&2
+if port_open "$PORT_TEE" || port_open "$PORT_ROUTER" || port_open "$PORT_VAULT" || port_open "$PORT_WEB"; then
+  echo "Port ${PORT_TEE} / ${PORT_ROUTER} / ${PORT_VAULT} / ${PORT_WEB} is already in use. If this is a previous demo, run ./scripts/stop.sh" >&2
   exit 1
 fi
 
 install_if_needed() {
   local dir="$1"
   if [[ ! -d "$dir/node_modules" ]]; then
-    echo "安装依赖：$dir"
+    echo "Installing dependencies: $dir"
     npm install --prefix "$dir"
   fi
 }
@@ -73,9 +75,31 @@ if [[ ! -f "$PIN_FILE" || ! -f frontend/src/trust/pinned-trust.json ]]; then
   node scripts/derive-trust.mjs
 fi
 
+if [[ ! -x kb-vault/.venv/bin/python ]]; then
+  echo "Installing the knowledge-base virtualenv"
+  python3 -m venv kb-vault/.venv
+  kb-vault/.venv/bin/pip install -r kb-vault/requirements.txt
+fi
+
 : > .run/tee.log
 : > .run/router.log
+: > .run/vault.log
 : > .run/frontend.log
+
+# The vault never receives a model key. It refuses to boot if one is present.
+setsid env \
+  -u LLM_API_KEY \
+  -u OPENAI_API_KEY \
+  -u CHUTES_API_KEY \
+  -u CHUTES_KEY \
+  -u CHUTES_API_TOKEN \
+  -u CHUTES_KEY_DIR \
+  VAULT_DIR="$VAULT_DIR" \
+  ENABLE_LOCAL_EMBEDDINGS="${ENABLE_LOCAL_EMBEDDINGS:-false}" \
+  kb-vault/.venv/bin/python -m uvicorn kb_vault.main:app --app-dir "$ROOT/kb-vault/src" --host 127.0.0.1 --port "$PORT_VAULT" \
+  >> .run/vault.log 2>&1 &
+VAULT_PID=$!
+echo "$VAULT_PID" > .run/vault.pid
 
 # 链上私钥只留给盲路由。飞地不需要它。
 setsid env -u CHAIN_PRIVATE_KEY -u CHAIN_RPC_URL node tee-enclave-mock/src/index.js >> .run/tee.log 2>&1 &
@@ -132,9 +156,12 @@ cat > .run/instance.env <<EOF
 TEE_PID=$TEE_PID
 ROUTER_PID=$ROUTER_PID
 FRONTEND_PID=$WEB_PID
+VAULT_PID=$VAULT_PID
 TEE_PORT=$PORT_TEE
 ROUTER_PORT=$PORT_ROUTER
+VAULT_PORT=$PORT_VAULT
 FRONTEND_PORT=$PORT_WEB
+VAULT_DIR=$VAULT_DIR
 USAGE_FILE=$USAGE_FILE
 ANCHOR_LEDGER=$ANCHOR_LEDGER
 STARTED_AT=$(date -u +%Y-%m-%dT%H:%M:%SZ)
@@ -144,6 +171,7 @@ ready=0
 for _ in $(seq 1 80); do
   if curl -sf "http://127.0.0.1:${PORT_TEE}/health" >/dev/null \
     && curl -sf "http://127.0.0.1:${PORT_ROUTER}/health" >/dev/null \
+    && curl -sf "http://127.0.0.1:${PORT_VAULT}/health" >/dev/null \
     && curl -sf "http://127.0.0.1:${PORT_WEB}/" >/dev/null; then
     ready=1
     break
@@ -152,8 +180,8 @@ for _ in $(seq 1 80); do
 done
 
 if [[ "$ready" != "1" ]]; then
-  echo "服务没有在预期时间内就绪。查看 .run/tee.log .run/router.log .run/frontend.log" >&2
-  for pid in "$TEE_PID" "$ROUTER_PID" "$WEB_PID"; do
+  echo "Services were not ready in time. See .run/tee.log .run/router.log .run/vault.log .run/frontend.log" >&2
+  for pid in "$VAULT_PID" "$TEE_PID" "$ROUTER_PID" "$WEB_PID"; do
     if kill -0 "$pid" 2>/dev/null; then
       kill -- "-$pid" 2>/dev/null || kill "$pid" 2>/dev/null || true
     fi
@@ -161,18 +189,19 @@ if [[ "$ready" != "1" ]]; then
   exit 1
 fi
 
-echo "盲路由工作台  http://127.0.0.1:${PORT_WEB}"
-echo "盲路由        http://127.0.0.1:${PORT_ROUTER}"
-echo "飞地证明      http://127.0.0.1:${PORT_TEE}/v1/attestation"
-echo "路由日志      $ROOT/.run/router.log"
+echo "Workbench     http://127.0.0.1:${PORT_WEB}"
+echo "Blind router  http://127.0.0.1:${PORT_ROUTER}"
+echo "Knowledge vault http://127.0.0.1:${PORT_VAULT}"
+echo "Enclave       http://127.0.0.1:${PORT_TEE}/v1/attestation"
+echo "Router log    $ROOT/.run/router.log"
 
 if [[ "$DETACH" == "1" ]]; then
-  disown "$TEE_PID" "$ROUTER_PID" "$WEB_PID" 2>/dev/null || true
+  disown "$VAULT_PID" "$TEE_PID" "$ROUTER_PID" "$WEB_PID" 2>/dev/null || true
   exit 0
 fi
 
 cleanup() {
-  for pid in "$TEE_PID" "$ROUTER_PID" "$WEB_PID"; do
+  for pid in "$VAULT_PID" "$TEE_PID" "$ROUTER_PID" "$WEB_PID"; do
     if kill -0 "$pid" 2>/dev/null; then
       kill -- "-$pid" 2>/dev/null || kill "$pid" 2>/dev/null || true
     fi

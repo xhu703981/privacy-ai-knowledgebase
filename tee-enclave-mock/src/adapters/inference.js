@@ -15,16 +15,22 @@ function asText(content) {
   return JSON.stringify(content);
 }
 
+function extractMarked(system, pattern, strip) {
+  return system
+    .split(pattern)
+    .slice(1)
+    .map((part) => part.replace(strip, "").trim())
+    .filter(Boolean);
+}
+
 function extractSnippets(messages) {
   const system = messages
     .filter((message) => message.role === "system")
     .map((message) => asText(message.content))
     .join("\n");
-  return system
-    .split(/【片段\d+｜/)
-    .slice(1)
-    .map((part) => part.replace(/^[^】]*】\s*/, "").trim())
-    .filter(Boolean);
+  const english = extractMarked(system, /--- passage \d+ \|/, /^[\s\S]*?---\s*/);
+  const legacy = extractMarked(system, /【片段\d+｜/, /^[^】]*】\s*/);
+  return [...english, ...legacy];
 }
 
 /**
@@ -37,11 +43,11 @@ export function localStub({ messages, reason, attempted = "" }) {
   const question = asText(user?.content).trim();
   let content;
   if (snippets.length) {
-    content = `根据企业知识库，相关记载如下。\n\n${snippets.join("\n\n")}`;
+    content = `From the company knowledge base:\n\n${snippets.join("\n\n")}`;
   } else if (question) {
-    content = `已在加密通道内阅读您的问题。\n\n${question}\n\n当前没有命中可引用的知识库段落。上传制度或合同后，可以按原文回答。`;
+    content = `The encrypted channel received your question.\n\n${question}\n\nNo knowledge-base passage matched. Unlock the vault and add a document to answer from the source text.`;
   } else {
-    content = "已在加密通道内收到请求。当前没有可引用的内容。";
+    content = "The encrypted channel received the request. There is nothing to quote.";
   }
   return {
     content,
@@ -140,7 +146,7 @@ export async function complete({ messages, model }) {
   try {
     if (mode.kind === "stub") {
       if (process.env.LLM_API_KEY || process.env.PHALA_API_KEY || process.env.NEAR_AI_API_KEY) {
-        console.log(`[TEE][ADAPTER] 已配置模型密钥，但当前是演示存根（${mode.reason}），未调用外部模型。`);
+        console.log(`[TEE][ADAPTER] A model key is set, but this is the demo stub (${mode.reason}). No external model was called.`);
       }
       return localStub({ messages, reason: mode.reason });
     }
@@ -151,7 +157,7 @@ export async function complete({ messages, model }) {
       return await nearAi({ messages, model: requestedModel });
     }
     if (!process.env.LLM_API_KEY) {
-      console.warn("[TEE][ADAPTER] 未配置 LLM_API_KEY，回退演示存根。未调用外部模型。");
+      console.warn("[TEE][ADAPTER] LLM_API_KEY is not set. Fell back to the demo stub. No external model was called.");
       return localStub({ messages, reason: "LLM_API_KEY 未设置", attempted: "openai-compatible" });
     }
     return await openaiCompatibleCall({
@@ -163,7 +169,7 @@ export async function complete({ messages, model }) {
     });
   } catch (error) {
     const code = error.code || "inference_failed";
-    console.warn(`[TEE][ADAPTER] 外部推理未接通 code=${code}，回退演示存根。未把上游响应写入日志。`);
+    console.warn(`[TEE][ADAPTER] External inference was not reached code=${code}. Fell back to the demo stub. The upstream body was not logged.`);
     return localStub({
       messages,
       reason: code,

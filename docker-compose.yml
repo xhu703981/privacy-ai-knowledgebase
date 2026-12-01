@@ -1,8 +1,9 @@
 name: privacy-ai-blind-router
 
-# 一键演示：前端工作台 + 盲路由 + 模拟飞地。
-# 浏览器使用宿主机端口。容器之间由盲路由用服务名访问飞地。
-# 盲路由的 environment 故意不包含 TEE_KEY_SEED、LLM_API_KEY、PHALA_API_KEY、NEAR_AI_API_KEY、CHUTES_API_KEY。
+# One-command demo: workbench, blind router, mock enclave, and the local vault.
+# The browser uses host ports. The router reaches the enclave by service name.
+# The router environment deliberately omits TEE_KEY_SEED, LLM_API_KEY, PHALA_API_KEY, NEAR_AI_API_KEY, and CHUTES_API_KEY.
+# The vault environment omits those model keys as well. It refuses to start if one is set.
 
 services:
   tee-enclave-mock:
@@ -59,7 +60,7 @@ services:
       TEE_UPSTREAM: http://tee-enclave-mock:8641
       DEMO_API_KEY: ${DEMO_API_KEY:-sk-demo-blind-router}
       TENANT_ID: ${TENANT_ID:-demo-enterprise}
-      TENANT_NAME: ${TENANT_NAME:-演示企业}
+      TENANT_NAME: ${TENANT_NAME:-Acme}
       CORS_ORIGIN: "*"
       USAGE_FILE: /data/usage.json
       ANCHOR_LEDGER: /data/anchor-ledger.json
@@ -86,6 +87,31 @@ services:
       retries: 20
       start_period: 5s
 
+  kb-vault:
+    build:
+      context: .
+      dockerfile: kb-vault/Dockerfile
+    environment:
+      VAULT_DIR: /data/vault
+      PORT: "8642"
+      ENABLE_LOCAL_EMBEDDINGS: ${ENABLE_LOCAL_EMBEDDINGS:-false}
+    ports:
+      - "${VAULT_PORT:-8642}:8642"
+    volumes:
+      - vault-data:/data/vault
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8642/health')",
+        ]
+      interval: 5s
+      timeout: 4s
+      retries: 20
+      start_period: 8s
+
   frontend:
     build:
       context: .
@@ -93,6 +119,7 @@ services:
     environment:
       ROUTER_PUBLIC_URL: ${ROUTER_PUBLIC_URL:-http://127.0.0.1:8640}
       TEE_PUBLIC_URL: ${TEE_PUBLIC_URL:-http://127.0.0.1:8641}
+      VAULT_PUBLIC_URL: ${VAULT_PUBLIC_URL:-http://127.0.0.1:8642}
       DEMO_API_KEY: ${DEMO_API_KEY:-sk-demo-blind-router}
     ports:
       - "${FRONTEND_PORT:-4317}:4317"
@@ -108,3 +135,4 @@ services:
 
 volumes:
   router-data:
+  vault-data:

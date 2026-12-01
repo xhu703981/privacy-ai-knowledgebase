@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import pin from "./trust/pinned-trust.json";
 import {
   b64ToBytes,
@@ -17,23 +17,42 @@ import {
 import { chutesForwardRecord, compareChutesAnchor } from "@chutes-bind";
 import { buildE2eeRequest, decryptE2eeResponse, e2eeCompletionText } from "@chutes-e2ee";
 import { assessChutesVerify, type ChutesSession, type ChutesVerifyWire, type ChutesView } from "./chutes/verify";
-import { chunkText, retrieve } from "@rag";
 import { loadConfig, type PublicConfig } from "./lib/config";
-import { extractPdfText } from "./lib/pdf";
+import {
+  createWorkspace,
+  deleteDocument,
+  fetchDocuments,
+  fetchVaultStatus,
+  fetchWorkspaces,
+  initVault,
+  lockVault,
+  passageBlock,
+  retrieveChunks,
+  SEEDED_WORKSPACES,
+  unlockVault,
+  uploadDocument,
+  VaultLockedError,
+  type RetrievedChunk,
+  type VaultDocument,
+  type VaultStatus,
+  type Workspace,
+} from "./lib/vault";
 import { Button } from "./components/ui/button";
 import { Textarea } from "./components/ui/textarea";
-import { Dialog, DialogClose, DialogDescription, DialogTitle, DrawerContent } from "./components/ui/dialog";
+import { Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle, DrawerContent } from "./components/ui/dialog";
 
 /**
- * 给企业负责人看的安全对话。
- * 问题和检索片段仍在离开页面前混合加密。密码学细节只在核对抽屉里。
+ * Enterprise workbench. The question and the retrieved passages are encrypted
+ * in the browser. Cryptographic detail stays in the audit drawer.
  */
 
 type LockState = "verifying" | "verified" | "failed";
 
-type Doc = {
-  name: string;
-  chunks: KnowledgeChunk[];
+type Provenance = {
+  filename: string;
+  location: string;
+  chunk_sha256: string;
+  bm25_score: number;
 };
 
 type Audit = {
@@ -43,6 +62,7 @@ type Audit = {
   anchorNote: string;
   anchorStatus: "verified" | "mismatch" | "missing";
   inferenceLabel: string;
+  provenance: Provenance[];
 };
 
 type UserItem = { id: string; role: "user"; content: string };
@@ -53,6 +73,7 @@ type AssistantItem = {
   withheld?: boolean;
   receiptOk?: boolean;
   audit?: Audit;
+  sources?: { filename: string; location: string }[];
 };
 type ChatItem = UserItem | AssistantItem;
 
@@ -72,53 +93,62 @@ type RemoteAttestation = {
 const SCENARIOS = [
   {
     id: "scenario-contract",
-    title: "合同风险排查",
-    detail: "指出付款、违约和保密条款里需要法务看的地方",
-    prompt: "请根据已上传的合同，指出需要法务复核的付款、违约和保密条款。",
+    title: "Contract Risk Review",
+    detail: "Flag payment, breach, and confidentiality clauses for legal review",
+    prompt: "Review the contract for payment, breach, and confidentiality clauses that need legal review.",
+  },
+  {
+    id: "scenario-policy",
+    title: "Policy & Compliance Q&A",
+    detail: "Answer from the policy, with the page it came from",
+    prompt: "What policy reference code is on file?",
   },
   {
     id: "scenario-finance",
-    title: "财务制度问答",
-    detail: "按公司制度回答报销、审批和额度",
-    prompt: "差旅报销的特殊代号和审批人分别是什么？",
-  },
-  {
-    id: "scenario-bid",
-    title: "标书初稿生成",
-    detail: "依据已有材料整理一页响应要点",
-    prompt: "请依据已上传材料，起草一页标书响应要点，先列范围再列承诺。",
+    title: "Financial Sheet Lookup",
+    detail: "Find a figure or reference code in the finance workspace",
+    prompt: "Which finance reference code is recorded?",
   },
 ];
 
 function freshConversation(): Conversation {
-  return { id: crypto.randomUUID(), title: "新的安全对话", items: [] };
+  return { id: crypto.randomUUID(), title: "New private chat", items: [] };
 }
 
 function inferenceLabel(body: ReceiptBody) {
-  if (body.calledUpstream === true && body.inferenceMode === "phala-redpill") return "已调用 Phala RedPill";
-  if (body.calledUpstream === true && body.inferenceMode === "near-ai") return "已调用 NEAR AI Cloud";
-  if (body.calledUpstream === true) return "已调用外部模型";
-  if (body.attempted) return "外部模型未接通，已回退演示存根";
-  return "演示存根，未调用外部模型";
+  if (body.calledUpstream === true && body.inferenceMode === "phala-redpill") return "Called Phala RedPill";
+  if (body.calledUpstream === true && body.inferenceMode === "near-ai") return "Called NEAR AI Cloud";
+  if (body.calledUpstream === true) return "Called an external model";
+  if (body.attempted) return "External model unreachable. Fell back to the demo stub.";
+  return "Demo stub, no external model call";
 }
 
 function attestationLabel(report: AttestationReport | null) {
   const remote = report?.remoteAttestation as RemoteAttestation | undefined;
   if (!remote || remote.status === "not-configured") {
-    return "mock-v1 演示证明。这次没有向 Phala 或 NEAR 索取远程报告。";
+    return "mock-v1 demo attestation. No remote report was requested from Phala or NEAR.";
   }
   if (remote.status === "fetched") {
-    const digest = remote.digest ? `，摘要 ${remote.digest.slice(0, 18)}` : "";
-    return `已取回 ${remote.source || "远程"} 证明（${remote.teeType || "remote"}${digest}）。加密通道仍使用演示飞地密钥，没有把远程报告当成验签根。`;
+    const digest = remote.digest ? `, digest ${remote.digest.slice(0, 18)}` : "";
+    return `Fetched a ${remote.source || "remote"} report (${remote.teeType || "remote"}${digest}). The encryption channel still uses the demo enclave key. The remote report is not the verification root.`;
   }
-  return "远程证明没有取到，已回退 mock-v1。加密通道仍使用演示飞地密钥。";
+  return "The remote attestation was not retrieved. Fell back to mock-v1. The encryption channel still uses the demo enclave key.";
 }
 
 function anchorStatusText(status: Audit["anchorStatus"] | "none") {
-  if (status === "verified") return "校验通过";
-  if (status === "mismatch") return "校验不一致";
-  if (status === "missing") return "未找到锚定记录";
-  return "尚无锚定记录";
+  if (status === "verified") return "Verified";
+  if (status === "mismatch") return "Mismatch";
+  if (status === "missing") return "No anchor record";
+  return "No anchor yet";
+}
+
+function provenanceOf(chunks: RetrievedChunk[]): Provenance[] {
+  return chunks.map((chunk) => ({
+    filename: chunk.filename,
+    location: chunk.location,
+    chunk_sha256: chunk.chunk_sha256,
+    bm25_score: chunk.score,
+  }));
 }
 
 export function App() {
@@ -130,34 +160,45 @@ export function App() {
   const [channelMode, setChannelMode] = useState<"enclave" | "chutes">("enclave");
   const [chutesSession, setChutesSession] = useState<ChutesSession | null>(null);
   const [chutesView, setChutesView] = useState<ChutesView | null>(null);
-  const [docs, setDocs] = useState<Doc[]>([]);
-  const [kbError, setKbError] = useState("");
   const [conversations, setConversations] = useState<Conversation[]>(() => [freshConversation()]);
-  const [activeId, setActiveId] = useState(() => "");
+  const [activeId, setActiveId] = useState("");
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
   const [chatError, setChatError] = useState("");
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [selectedAudit, setSelectedAudit] = useState<Audit | null>(null);
+  const [vault, setVault] = useState<VaultStatus | null>(null);
+  const [vaultReachable, setVaultReachable] = useState(true);
+  const [vaultOpen, setVaultOpen] = useState(false);
+  const [passphrase, setPassphrase] = useState("");
+  const [vaultError, setVaultError] = useState("");
+  const [vaultWarning, setVaultWarning] = useState("");
+  const [vaultBusy, setVaultBusy] = useState(false);
+  const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
+  const [workspaceId, setWorkspaceId] = useState("general");
+  const [documents, setDocuments] = useState<VaultDocument[]>([]);
+  const [creatingWorkspace, setCreatingWorkspace] = useState(false);
+  const [workspaceName, setWorkspaceName] = useState("");
+  const vaultEpoch = useRef(0);
 
-  const chunks = useMemo(() => docs.flatMap((doc) => doc.chunks), [docs]);
   const active = conversations.find((item) => item.id === activeId) ?? conversations[0];
+  const shownWorkspaces = workspaces.length ? workspaces : SEEDED_WORKSPACES;
 
   useEffect(() => {
     setActiveId((current) => current || conversations[0]?.id || "");
   }, [conversations]);
 
   const chutesFallback: ChutesView = {
-    fingerprint: "尚未建立。当前是 Chutes 模式，没有改用演示飞地密钥。",
-    detail: "证明没有完成。",
-    claim: "密码学证明未通过。形状正确的证据不是 DCAP 通过。",
-    inference: "Chutes 模式已打开，Intel TDX 与 NVIDIA 证明没有完成，没有调用模型。",
+    fingerprint: "Not established. Chutes mode is on, and the demo enclave key was not used.",
+    detail: "Attestation did not finish.",
+    claim: "Cryptographic attestation did not pass. Well-formed evidence is not a DCAP pass.",
+    inference: "Chutes mode is on. Intel TDX and NVIDIA attestation did not finish. No model was called.",
     passed: false,
   };
 
   async function bootstrapMock(activeConfig: PublicConfig) {
     const response = await fetch(`${activeConfig.teeUrl}/v1/attestation`, { cache: "no-store" });
-    if (!response.ok) throw new Error("证明节点没有响应");
+    if (!response.ok) throw new Error("attestation-unavailable");
     const attestation = (await response.json()) as AttestationReport;
     setReport(attestation);
     const verdict = await verifyAttestation(attestation, pin);
@@ -193,7 +234,7 @@ export function App() {
     setChannelMode("enclave");
     try {
       const channelRes = await fetch(`${activeConfig.teeUrl}/v1/channel`, { cache: "no-store" });
-      if (!channelRes.ok) throw new Error("通道没有响应");
+      if (!channelRes.ok) throw new Error("channel-unavailable");
       const channel = (await channelRes.json()) as { channel?: string; provider?: string };
       if (channel.channel === "chutes" || channel.provider === "chutes") {
         setChannelMode("chutes");
@@ -206,46 +247,55 @@ export function App() {
     }
   }
 
+  async function refreshVault(activeConfig: PublicConfig, preferredId = workspaceId) {
+    const epoch = vaultEpoch.current;
+    try {
+      const status = await fetchVaultStatus(activeConfig.vaultUrl);
+      if (epoch !== vaultEpoch.current) return;
+      setVault(status);
+      setVaultReachable(true);
+      if (!status.unlocked) {
+        setWorkspaces([]);
+        setDocuments([]);
+        return;
+      }
+      const nextWorkspaces = await fetchWorkspaces(activeConfig.vaultUrl);
+      if (epoch !== vaultEpoch.current) return;
+      setWorkspaces(nextWorkspaces);
+      const selected = nextWorkspaces.some((item) => item.id === preferredId)
+        ? preferredId
+        : nextWorkspaces[0]?.id || "general";
+      setWorkspaceId(selected);
+      setDocuments(await fetchDocuments(activeConfig.vaultUrl, selected));
+    } catch (error) {
+      if (epoch !== vaultEpoch.current) return;
+      if (error instanceof VaultLockedError) {
+        setVault((current) => (current ? { ...current, unlocked: false } : current));
+        setWorkspaces([]);
+        setDocuments([]);
+        return;
+      }
+      setVaultReachable(false);
+    }
+  }
+
   useEffect(() => {
     void (async () => {
       const next = await loadConfig();
       setConfig(next);
       setApiKey(next.demoApiKey);
       await bootstrap(next);
+      await refreshVault(next);
     })();
   }, []);
 
-  async function onFiles(fileList: FileList | null) {
-    if (!fileList?.length) return;
-    setKbError("");
-    const nextDocs: Doc[] = [];
-    for (const file of Array.from(fileList)) {
-      try {
-        const lower = file.name.toLowerCase();
-        const isPdf = lower.endsWith(".pdf") || file.type === "application/pdf";
-        const isTxt = lower.endsWith(".txt") || file.type.startsWith("text/");
-        if (!isPdf && !isTxt) {
-          setKbError(`${file.name} 不是 TXT 或 PDF。`);
-          continue;
-        }
-        const text = isPdf ? await extractPdfText(await file.arrayBuffer()) : await file.text();
-        const parts = chunkText(text, file.name);
-        if (parts.length === 0) {
-          setKbError(`${file.name} 没有读出文字。`);
-          continue;
-        }
-        nextDocs.push({ name: file.name, chunks: parts });
-      } catch {
-        setKbError(`${file.name} 没有读出来。`);
-      }
-    }
-    if (nextDocs.length) {
-      setDocs((current) => {
-        const names = new Set(nextDocs.map((doc) => doc.name));
-        return [...current.filter((doc) => !names.has(doc.name)), ...nextDocs];
-      });
-    }
-  }
+  useEffect(() => {
+    if (!config) return;
+    const timer = window.setInterval(() => {
+      void refreshVault(config);
+    }, 4000);
+    return () => window.clearInterval(timer);
+  }, [config, workspaceId]);
 
   function startNewChat() {
     const conversation = freshConversation();
@@ -269,41 +319,118 @@ export function App() {
     setDrawerOpen(true);
   }
 
-  async function sendChutes(question: string) {
-    if (!config || !chutesSession || lock !== "verified" || busy) return;
-    const trimmed = question.trim();
-    if (!trimmed) return;
-    const conversationId = activeId || conversations[0]?.id;
-    if (!conversationId) return;
-    const session = chutesSession;
-    setBusy(true);
-    setChatError("");
-    setInput("");
+  async function onCreateWorkspace() {
+    if (!config || !vault?.unlocked) {
+      setVaultOpen(true);
+      return;
+    }
+    const name = workspaceName.trim();
+    if (!name) {
+      setCreatingWorkspace(true);
+      return;
+    }
+    setVaultError("");
+    try {
+      const created = await createWorkspace(config.vaultUrl, name);
+      setWorkspaceName("");
+      setCreatingWorkspace(false);
+      await refreshVault(config, created.id);
+    } catch (error) {
+      setVaultError(error instanceof Error ? error.message : "The workspace was not created.");
+    }
+  }
 
-    const snippets = retrieve(trimmed, chunks, 1);
-    const snippetBlock = snippets.length
-      ? snippets
-          .map(
-            (snippet, index) =>
-              `【片段${index + 1}｜${snippet.source}｜相关度 ${snippet.score.toFixed(2)}】\n${snippet.text}`,
-          )
-          .join("\n\n")
-      : "（本次没有检索到私有片段）";
-    const inner = {
-      model: session.model,
-      stream: false as const,
-      messages: [
-        {
-          role: "system",
-          content: `你是企业机密助手。只能依据下面由浏览器本地检索出的私有片段回答。这些片段会和问题一起加密后才离开浏览器。\n\n${snippetBlock}`,
-        },
-        { role: "user", content: trimmed },
-      ],
-    };
+  async function onInit() {
+    if (!config) return;
+    setVaultBusy(true);
+    setVaultError("");
+    try {
+      const status = await initVault(config.vaultUrl, passphrase);
+      setVault(status);
+      setPassphrase("");
+      setVaultWarning("Vault created. Unlock it to add documents.");
+    } catch (error) {
+      setVaultError(error instanceof Error ? error.message : "The vault was not created.");
+    } finally {
+      setVaultBusy(false);
+    }
+  }
+
+  async function onUnlock() {
+    if (!config) return;
+    setVaultBusy(true);
+    setVaultError("");
+    setVaultWarning("");
+    try {
+      await unlockVault(config.vaultUrl, passphrase);
+      setPassphrase("");
+      await refreshVault(config);
+    } catch (error) {
+      setVaultError(error instanceof Error ? error.message : "The vault stayed locked.");
+    } finally {
+      setVaultBusy(false);
+    }
+  }
+
+  async function onLock() {
+    if (!config) return;
+    setVaultBusy(true);
+    setVaultError("");
+    try {
+      const status = await lockVault(config.vaultUrl);
+      setVault(status);
+      setWorkspaces([]);
+      setDocuments([]);
+    } catch (error) {
+      setVaultError(error instanceof Error ? error.message : "The vault stayed unlocked.");
+    } finally {
+      setVaultBusy(false);
+    }
+  }
+
+  async function onUpload(fileList: FileList | null) {
+    if (!config || !fileList?.length) return;
+    if (!vault?.unlocked) {
+      setVaultError("Unlock the vault before uploading.");
+      return;
+    }
+    setVaultBusy(true);
+    setVaultError("");
+    setVaultWarning("");
+    try {
+      for (const file of Array.from(fileList)) {
+        try {
+          await uploadDocument(config.vaultUrl, workspaceId, file);
+        } catch (error) {
+          const message = error instanceof Error ? error.message : "The file was not indexed.";
+          if (error instanceof VaultLockedError) throw error;
+          setVaultWarning(message);
+        }
+      }
+      await refreshVault(config, workspaceId);
+    } catch (error) {
+      setVaultError(error instanceof VaultLockedError ? "The vault is locked." : "The upload did not finish.");
+    } finally {
+      setVaultBusy(false);
+    }
+  }
+
+  async function onDelete(documentId: string) {
+    if (!config) return;
+    setVaultError("");
+    try {
+      await deleteDocument(config.vaultUrl, documentId);
+      await refreshVault(config, workspaceId);
+    } catch (error) {
+      setVaultError(error instanceof Error ? error.message : "The document was not removed.");
+    }
+  }
+
+  function appendUser(conversationId: string, trimmed: string) {
     setConversations((current) =>
       current.map((conversation) => {
         if (conversation.id !== conversationId) return conversation;
-        const title = conversation.items.some((item) => item.role === "user") ? conversation.title : trimmed.slice(0, 18);
+        const title = conversation.items.some((item) => item.role === "user") ? conversation.title : trimmed.slice(0, 42);
         return {
           ...conversation,
           title,
@@ -311,7 +438,24 @@ export function App() {
         };
       }),
     );
+  }
 
+  function systemPrompt(chunks: RetrievedChunk[]) {
+    return `You are a confidential enterprise assistant. Answer only from the passages below. The browser encrypts the passages and the question before they leave this computer.\n\n${passageBlock(chunks)}`;
+  }
+
+  async function sendChutes(question: string, chunks: RetrievedChunk[], conversationId: string) {
+    if (!config || !chutesSession) return;
+    const session = chutesSession;
+    const inner = {
+      model: session.model,
+      stream: false as const,
+      messages: [
+        { role: "system", content: systemPrompt(chunks) },
+        { role: "user", content: question },
+      ],
+    };
+    appendUser(conversationId, question);
     try {
       const sealed = await buildE2eeRequest(session.e2ePubkeyB64, inner);
       const ciphertext = bytesToB64(sealed.blob);
@@ -324,9 +468,8 @@ export function App() {
         e2ePath: "/v1/chat/completions",
       };
       const raw = JSON.stringify(requestBody);
-      const sensitive = [trimmed, ...snippets.map((snippet) => snippet.text)].filter(Boolean);
-      if (sensitive.some((piece) => raw.includes(piece))) throw new Error("发送已中止。");
-
+      const sensitive = [question, ...chunks.map((chunk) => chunk.text)].filter(Boolean);
+      if (sensitive.some((piece) => raw.includes(piece))) throw new Error("aborted");
       const response = await fetch(`${config.routerUrl}/v1/chat/completions`, {
         method: "POST",
         headers: {
@@ -340,11 +483,11 @@ export function App() {
         setChutesSession(null);
         setChutesView({
           ...chutesFallback,
-          detail: "这次转发时实例已经不在可验证列表里，或 8641 没有密钥。没有改用演示飞地密钥。",
-          inference: "Chutes 实例已失效，没有调用模型，也没有改用演示飞地密钥。",
+          detail: "The instance left the verified set, or the adapter has no key. The demo enclave key was not used.",
+          inference: "The Chutes instance is no longer valid. No model was called, and the demo enclave key was not used.",
         });
         setLock("failed");
-        setChatError("这次没有发送成功。请稍后重试。");
+        setChatError("This message was not sent.");
         return;
       }
       const data = (await response.json()) as {
@@ -362,7 +505,7 @@ export function App() {
         typeof data.ciphertext !== "string" ||
         typeof data.forwardId !== "string"
       ) {
-        setChatError("这次没有发送成功。请稍后重试。");
+        setChatError("This message was not sent.");
         return;
       }
       const opened = await decryptE2eeResponse(b64ToBytes(data.ciphertext), sealed.responseSecretKey);
@@ -388,12 +531,13 @@ export function App() {
       }
       const anchorStatus = await compareChutesAnchor(record, stored);
       const audit: Audit = {
-        plain: [trimmed, ...snippets.map((snippet) => snippet.text)].join("\n\n"),
+        plain: [question, ...chunks.map((chunk) => chunk.text)].join("\n\n"),
         ciphertext,
         txHash: stored?.txHash || response.headers.get("X-Anchor-Tx") || "—",
-        anchorNote: stored?.note || "只锚定密文摘要，不是对明文的签名回执",
+        anchorNote: stored?.note || "Ciphertext digest only. Not a signature over the plaintext.",
         anchorStatus,
-        inferenceLabel: `Chutes · ${session.model} · 实例 ${session.instanceId} · Intel TDX DCAP UpToDate · NVIDIA GPU 已通过`,
+        inferenceLabel: `Chutes · ${session.model} · instance ${session.instanceId} · Intel TDX DCAP UpToDate · NVIDIA GPU passed`,
+        provenance: provenanceOf(chunks),
       };
       setConversations((current) =>
         current.map((conversation) =>
@@ -405,9 +549,10 @@ export function App() {
                   {
                     id: crypto.randomUUID(),
                     role: "assistant",
-                    content: content || "模型没有返回文字。",
+                    content: content || "The model returned no text.",
                     receiptOk: true,
                     audit,
+                    sources: chunks.map((chunk) => ({ filename: chunk.filename, location: chunk.location })),
                   },
                 ],
               }
@@ -415,59 +560,20 @@ export function App() {
         ),
       );
     } catch {
-      setChatError("这次没有发送成功。请稍后重试。");
-    } finally {
-      setBusy(false);
+      setChatError("This message was not sent.");
     }
   }
 
-  async function sendQuestion(question: string) {
-    if (!config || lock !== "verified" || busy) return;
-    if (channelMode === "chutes") {
-      await sendChutes(question);
-      return;
-    }
-    if (!teePublicKey) return;
-    const trimmed = question.trim();
-    if (!trimmed) return;
-    const conversationId = activeId || conversations[0]?.id;
-    if (!conversationId) return;
-    setBusy(true);
-    setChatError("");
-    setInput("");
-
-    const snippets = retrieve(trimmed, chunks, 1);
-    const snippetBlock = snippets.length
-      ? snippets
-          .map(
-            (snippet, index) =>
-              `【片段${index + 1}｜${snippet.source}｜相关度 ${snippet.score.toFixed(2)}】\n${snippet.text}`,
-          )
-          .join("\n\n")
-      : "（本次没有检索到私有片段）";
+  async function sendMock(question: string, chunks: RetrievedChunk[], conversationId: string) {
+    if (!config || !teePublicKey) return;
     const inner = {
       model: "deepseek-chat",
       messages: [
-        {
-          role: "system",
-          content: `你是企业机密助手。只能依据下面由浏览器本地检索出的私有片段回答。这些片段会和问题一起加密后才离开浏览器。\n\n${snippetBlock}`,
-        },
-        { role: "user", content: trimmed },
+        { role: "system", content: systemPrompt(chunks) },
+        { role: "user", content: question },
       ],
     };
-
-    setConversations((current) =>
-      current.map((conversation) => {
-        if (conversation.id !== conversationId) return conversation;
-        const title = conversation.items.some((item) => item.role === "user") ? conversation.title : trimmed.slice(0, 18);
-        return {
-          ...conversation,
-          title,
-          items: [...conversation.items, { id: crypto.randomUUID(), role: "user", content: trimmed }],
-        };
-      }),
-    );
-
+    appendUser(conversationId, question);
     try {
       const ephemeral = await generateEphemeral();
       const sealed = await seal({
@@ -485,11 +591,8 @@ export function App() {
         messages: sealed.ciphertext,
       };
       const raw = JSON.stringify(requestBody);
-      const sensitive = [trimmed, ...snippets.map((snippet) => snippet.text)].filter(Boolean);
-      if (sensitive.some((piece) => raw.includes(piece))) {
-        throw new Error("发送已中止。");
-      }
-
+      const sensitive = [question, ...chunks.map((chunk) => chunk.text)].filter(Boolean);
+      if (sensitive.some((piece) => raw.includes(piece))) throw new Error("aborted");
       const response = await fetch(`${config.routerUrl}/v1/chat/completions`, {
         method: "POST",
         headers: {
@@ -501,16 +604,14 @@ export function App() {
       });
       const data = (await response.json()) as {
         error?: string;
-        message?: string;
         nonce?: string;
         ciphertext?: string;
         receipt?: ReceiptEnvelope;
       };
       if (!response.ok || !data.nonce || !data.ciphertext || !data.receipt) {
-        setChatError("这次没有发送成功。请稍后重试。");
+        setChatError("This message was not sent.");
         return;
       }
-
       const opened = await openSeal({
         myPrivateKey: ephemeral.privateKey,
         theirPublicRaw: b64ToBytes(teePublicKey),
@@ -526,19 +627,12 @@ export function App() {
         setConversations((current) =>
           current.map((conversation) =>
             conversation.id === conversationId
-              ? {
-                  ...conversation,
-                  items: [
-                    ...conversation.items,
-                    { id: crypto.randomUUID(), role: "assistant", withheld: true },
-                  ],
-                }
+              ? { ...conversation, items: [...conversation.items, { id: crypto.randomUUID(), role: "assistant", withheld: true }] }
               : conversation,
           ),
         );
         return;
       }
-
       type AnchorRecord = { receiptSha256?: string; txHash?: string; mode?: string; note?: string };
       let record: AnchorRecord | null = null;
       try {
@@ -551,20 +645,21 @@ export function App() {
       }
       const anchorStatus = await compareAnchor(data.receipt, record);
       const audit: Audit = {
-        plain: [trimmed, ...snippets.map((snippet) => snippet.text)].join("\n\n"),
+        plain: [question, ...chunks.map((chunk) => chunk.text)].join("\n\n"),
         ciphertext: sealed.ciphertext,
         txHash: record?.txHash || response.headers.get("X-Anchor-Tx") || "—",
         anchorNote:
           record?.note ||
           (record?.mode === "evm"
-            ? "已提交到配置的 EVM 网络，链上数据只有回执摘要"
+            ? "Submitted to the configured EVM network. The chain stores only the receipt digest."
             : record?.mode === "simulated-fallback"
-              ? "链上提交失败，已回退本地模拟锚定"
+              ? "Chain submission failed. Fell back to a simulated local anchor."
               : record?.mode === "simulated"
-                ? "本地模拟锚定，未广播上链"
-                : "尚无锚定说明"),
+                ? "simulated local anchor, not broadcast to a chain"
+                : "No anchor note yet"),
         anchorStatus,
         inferenceLabel: inferenceLabel(receipt.body),
+        provenance: provenanceOf(chunks),
       };
       setConversations((current) =>
         current.map((conversation) =>
@@ -579,6 +674,7 @@ export function App() {
                     content: opened.content,
                     receiptOk: true,
                     audit,
+                    sources: chunks.map((chunk) => ({ filename: chunk.filename, location: chunk.location })),
                   },
                 ],
               }
@@ -586,7 +682,31 @@ export function App() {
         ),
       );
     } catch {
-      setChatError("这次没有发送成功。请稍后重试。");
+      setChatError("This message was not sent.");
+    }
+  }
+
+  async function sendQuestion(question: string) {
+    if (!config || lock !== "verified" || busy) return;
+    const trimmed = question.trim();
+    if (!trimmed) return;
+    const conversationId = activeId || conversations[0]?.id;
+    if (!conversationId) return;
+    if (channelMode === "chutes" && !chutesSession) return;
+    if (channelMode !== "chutes" && !teePublicKey) return;
+    setBusy(true);
+    setChatError("");
+    setInput("");
+    try {
+      const chunks = await retrieveChunks(config.vaultUrl, workspaceId, trimmed, 4);
+      if (channelMode === "chutes") await sendChutes(trimmed, chunks, conversationId);
+      else await sendMock(trimmed, chunks, conversationId);
+    } catch (error) {
+      if (error instanceof VaultLockedError) {
+        setChatError("The vault is locked. Unlock it before asking about documents.");
+      } else {
+        setChatError("The knowledge base did not answer. Nothing was sent.");
+      }
     } finally {
       setBusy(false);
     }
@@ -599,35 +719,108 @@ export function App() {
         ? "border-[#e7c1c1] bg-[#fdf2f2] text-[#8d2d2d]"
         : "border-[#e6e2d8] bg-white text-[#6f6b62]";
   const badgeText =
-    lock === "verified"
-      ? "🛡️ 硬件级端到端加密已开启（零留存）"
-      : lock === "failed"
-        ? "⚠️ 安全环境异常·已熔断"
-        : "正在确认安全环境";
+    lock === "verified" ? "Hardware E2EE Verified" : lock === "failed" ? "Circuit breaker open" : "Checking security environment";
   const shownAudit = selectedAudit;
   const status = shownAudit ? shownAudit.anchorStatus : "none";
   const hardware =
     channelMode === "chutes"
       ? chutesView || chutesFallback
       : {
-          fingerprint: report?.hardwareFingerprint || "尚无",
+          fingerprint: report?.hardwareFingerprint || "Not available",
           detail: attestationLabel(report),
-          claim: lock === "verified" ? "加密公钥已核对，与出厂信任根一致。" : "加密公钥与信任根不一致，通道已关闭。",
+          claim: lock === "verified" ? "The encryption public key matches the pinned trust root." : "The encryption public key does not match the trust root. The channel is closed.",
           inference: "—",
           passed: lock === "verified",
         };
   const inferenceText = shownAudit?.inferenceLabel || (channelMode === "chutes" ? hardware.inference : "—");
+  const vaultLabel = !vaultReachable ? "Vault unreachable" : vault?.unlocked ? "Vault Unlocked" : "Vault Locked";
+  const docCount = vault?.documentCount ?? 0;
 
   return (
     <div className="flex h-screen flex-col bg-[#f7f6f3] text-[#1f1e1b] md:flex-row">
-      <aside className="flex w-full shrink-0 flex-col border-b border-[#eceae4] bg-[#fbfbfa] px-3 py-3 md:h-full md:w-[208px] md:min-h-0 md:overflow-hidden md:border-b-0 md:border-r md:py-4">
+      <aside className="flex w-full shrink-0 flex-col border-b border-[#eceae4] bg-[#fbfbfa] px-3 py-3 md:h-full md:w-[232px] md:min-h-0 md:overflow-hidden md:border-b-0 md:border-r md:py-4">
         <button
           type="button"
           data-testid="new-chat"
           className="flex h-10 w-full items-center justify-center rounded-lg border border-[#e4e1d8] bg-white text-sm hover:bg-[#f7f6f3]"
           onClick={startNewChat}
         >
-          + 新建安全对话
+          + New Private Chat
+        </button>
+        <div className="mt-3">
+          <label className="px-1 text-[11px] uppercase tracking-wide text-[#8a867c]" htmlFor="workspace-select">
+            Workspace
+          </label>
+          <div className="mt-1 flex gap-1">
+            <select
+              id="workspace-select"
+              data-testid="workspace-select"
+              aria-label="Workspace"
+              className="h-9 min-w-0 flex-1 rounded-lg border border-[#e4e1d8] bg-white px-2 text-sm"
+              value={shownWorkspaces.some((item) => item.id === workspaceId) ? workspaceId : shownWorkspaces[0]?.id}
+              disabled={!vault?.unlocked}
+              onChange={(event) => {
+                vaultEpoch.current += 1;
+                const next = event.target.value;
+                setWorkspaceId(next);
+                if (config && vault?.unlocked) void fetchDocuments(config.vaultUrl, next).then(setDocuments).catch(() => setDocuments([]));
+              }}
+            >
+              {shownWorkspaces.map((item) => (
+                <option key={item.id} value={item.id}>
+                  {item.name}
+                </option>
+              ))}
+            </select>
+            <button
+              type="button"
+              data-testid="workspace-new"
+              className="h-9 shrink-0 rounded-lg border border-[#e4e1d8] bg-white px-2 text-xs"
+              onClick={() => {
+                if (!vault?.unlocked) {
+                  setVaultOpen(true);
+                  return;
+                }
+                setCreatingWorkspace(true);
+              }}
+            >
+              + New
+            </button>
+          </div>
+          {creatingWorkspace ? (
+            <form
+              className="mt-1 flex gap-1"
+              onSubmit={(event) => {
+                event.preventDefault();
+                void onCreateWorkspace();
+              }}
+            >
+              <input
+                data-testid="workspace-name"
+                aria-label="New workspace name"
+                className="h-8 min-w-0 flex-1 rounded-lg border border-[#e4e1d8] px-2 text-xs"
+                value={workspaceName}
+                placeholder="Workspace name"
+                onChange={(event) => setWorkspaceName(event.target.value)}
+              />
+              <button type="submit" className="h-8 rounded-lg bg-[#1f1e1b] px-2 text-xs text-white">
+                Add
+              </button>
+            </form>
+          ) : null}
+        </div>
+        <button
+          type="button"
+          data-testid="vault-status"
+          data-state={vault?.unlocked ? "unlocked" : "locked"}
+          className="mt-3 rounded-lg border border-[#e4e1d8] bg-white px-2.5 py-2 text-left hover:bg-[#f7f6f3]"
+          onClick={() => {
+            setVaultError("");
+            setVaultOpen(true);
+          }}
+        >
+          <span className="block text-sm">{vaultLabel}</span>
+          <span className="block text-xs text-[#6f6b62]">{docCount} documents · Manage docs</span>
         </button>
         <ul data-testid="conversation-list" className="mt-3 max-h-28 space-y-1 overflow-auto md:max-h-none md:flex-1">
           {conversations.map((conversation) => (
@@ -649,60 +842,6 @@ export function App() {
             </li>
           ))}
         </ul>
-        <div className="mt-3 md:mt-auto">
-          <label className="flex h-10 cursor-pointer items-center justify-center rounded-lg text-sm text-[#3f3d38] hover:bg-[#f3f1eb]">
-            <input
-              data-testid="file-input"
-              aria-label="上传知识文件"
-              className="sr-only"
-              style={{
-                position: "absolute",
-                width: 1,
-                height: 1,
-                padding: 0,
-                margin: -1,
-                overflow: "hidden",
-                clip: "rect(0,0,0,0)",
-                whiteSpace: "nowrap",
-                border: 0,
-              }}
-              type="file"
-              accept=".txt,.pdf,text/plain,application/pdf"
-              multiple
-              onChange={(event) => {
-                void onFiles(event.target.files);
-                event.target.value = "";
-              }}
-            />
-            企业知识库文档上传
-          </label>
-          {kbError ? (
-            <p data-testid="kb-error" className="px-2 text-xs leading-5 text-[#8d2d2d]">
-              {kbError}
-            </p>
-          ) : null}
-          {docs.length === 0 ? (
-            <p data-testid="kb-empty" className="px-2 text-center text-xs text-[#8a867c]">
-              尚未上传
-            </p>
-          ) : (
-            <ul className="mt-1 space-y-1">
-              {docs.map((doc) => (
-                <li key={doc.name} data-testid="kb-file" className="flex items-center justify-between gap-2 px-2 text-xs text-[#5c5952]">
-                  <span className="truncate">{doc.name}</span>
-                  <button
-                    type="button"
-                    className="shrink-0 text-[#8a867c]"
-                    aria-label={`移除 ${doc.name}`}
-                    onClick={() => setDocs((current) => current.filter((item) => item.name !== doc.name))}
-                  >
-                    移除
-                  </button>
-                </li>
-              ))}
-            </ul>
-          )}
-        </div>
       </aside>
 
       <main className="flex min-h-0 min-w-0 flex-1 flex-col">
@@ -719,11 +858,11 @@ export function App() {
           </button>
         </header>
 
-        <section aria-label="对话" className="flex min-h-0 flex-1 flex-col overflow-auto">
+        <section aria-label="Conversation" className="flex min-h-0 flex-1 flex-col overflow-auto">
           {active && active.items.length === 0 ? (
             <div className="mx-auto flex w-full max-w-[760px] flex-1 flex-col justify-center px-6 pb-8">
-              <h1 className="text-[28px] font-medium tracking-tight">今天想处理哪件事</h1>
-              <p className="mt-2 text-sm text-[#6f6b62]">选一个场景，或直接在下面输入。文件只留在这台电脑上。</p>
+              <h1 className="text-[28px] font-medium tracking-tight">What should we look up?</h1>
+              <p className="mt-2 text-sm text-[#6f6b62]">Pick a workspace, or ask directly. Documents stay in the encrypted vault on this machine.</p>
               <div className="mt-8 grid gap-3 sm:grid-cols-3">
                 {SCENARIOS.map((scenario) => (
                   <button
@@ -754,22 +893,37 @@ export function App() {
                   <div key={item.id} data-testid="assistant-message" className="max-w-[640px]">
                     {item.withheld ? (
                       <p data-testid="answer-withheld" className="text-[15px] leading-7 text-[#8d2d2d]">
-                        这条回答没有通过验签，已不展示。
+                        This answer failed verification and is not shown.
                       </p>
                     ) : (
                       <p data-testid="assistant-text" className="whitespace-pre-wrap text-[15px] leading-7">
                         {item.content}
                       </p>
                     )}
+                    {item.sources?.length ? (
+                      <div className="mt-2 flex flex-wrap gap-2">
+                        {item.sources.map((source) => (
+                          <button
+                            key={`${source.filename}-${source.location}`}
+                            type="button"
+                            data-testid="source-tag"
+                            className="text-xs text-[#6f6b62] underline decoration-[#d9d4c8] underline-offset-2 hover:text-[#1f1e1b]"
+                            onClick={() => openDrawer(item.audit ?? null)}
+                          >
+                            {source.filename} · {source.location}
+                          </button>
+                        ))}
+                      </div>
+                    ) : null}
                     {item.receiptOk ? (
                       <button
                         type="button"
                         data-testid="receipt-mark"
                         data-state="verified"
-                        className="mt-2 text-xs text-[#8a867c] hover:text-[#1f1e1b]"
+                        className="mt-2 block text-xs text-[#8a867c] hover:text-[#1f1e1b]"
                         onClick={() => openDrawer(item.audit ?? null)}
                       >
-                        [已通过防窃听验签]
+                        [Verified E2EE]
                       </button>
                     ) : null}
                   </div>
@@ -794,8 +948,8 @@ export function App() {
             ) : null}
             <Textarea
               data-testid="chat-input"
-              aria-label="问题"
-              placeholder={lock === "verified" ? "输入问题，发送前会在这台电脑上加密" : "安全环境未就绪，已暂停发送"}
+              aria-label="Question"
+              placeholder={lock === "verified" ? "Ask a question. It is encrypted on this computer before it is sent." : "The security environment is not ready. Sending is paused."}
               disabled={lock !== "verified"}
               value={input}
               className="min-h-[52px] resize-none border-0 bg-transparent px-0 py-1 shadow-none focus:border-transparent"
@@ -810,46 +964,138 @@ export function App() {
             <div className="mt-1 flex justify-end">
               <Button
                 data-testid="send-button"
-                aria-label="发送"
+                aria-label="Send"
                 type="submit"
                 disabled={lock !== "verified" || busy || !input.trim()}
                 className="disabled:bg-[#eceae4] disabled:text-[#8a867c] disabled:opacity-100"
               >
-                {busy ? "发送中" : "发送"}
+                {busy ? "Sending" : "Send"}
               </Button>
             </div>
           </div>
         </form>
       </main>
 
+      <Dialog open={vaultOpen} onOpenChange={setVaultOpen}>
+        <DialogContent data-testid="vault-modal">
+          <DialogTitle>Knowledge vault</DialogTitle>
+          <DialogDescription>Documents are encrypted at rest. The vault holds no key until you unlock it.</DialogDescription>
+          <p className="mt-3 text-sm text-[#3f3d38]" data-testid="vault-modal-status">
+            {vaultLabel}. {docCount} documents.
+          </p>
+          {vaultError ? (
+            <p data-testid="vault-error" className="mt-2 text-sm text-[#8d2d2d]">
+              {vaultError}
+            </p>
+          ) : null}
+          {vaultWarning ? (
+            <p data-testid="vault-warning" className="mt-2 text-sm text-[#6f4b16]">
+              {vaultWarning}
+            </p>
+          ) : null}
+          {!vault?.unlocked ? (
+            <div className="mt-4 space-y-3">
+              <input
+                data-testid="vault-passphrase"
+                aria-label="Master passphrase"
+                type="password"
+                autoComplete="off"
+                className="h-10 w-full rounded-lg border border-[#e4e1d8] px-3 text-sm"
+                placeholder="Master passphrase"
+                value={passphrase}
+                onChange={(event) => setPassphrase(event.target.value)}
+              />
+              <div className="flex gap-2">
+                {!vault?.initialized ? (
+                  <Button data-testid="vault-init" type="button" disabled={vaultBusy || passphrase.length < 8} onClick={() => void onInit()}>
+                    Create vault
+                  </Button>
+                ) : (
+                  <Button data-testid="vault-unlock" type="button" disabled={vaultBusy || passphrase.length < 8} onClick={() => void onUnlock()}>
+                    Unlock
+                  </Button>
+                )}
+              </div>
+            </div>
+          ) : (
+            <div className="mt-4 space-y-4">
+              <div className="flex items-center justify-between gap-3">
+                <p className="text-sm text-[#3f3d38]">
+                  Workspace: {shownWorkspaces.find((item) => item.id === workspaceId)?.name || workspaceId}
+                </p>
+                <Button data-testid="vault-lock" type="button" variant="outline" disabled={vaultBusy} onClick={() => void onLock()}>
+                  Lock vault
+                </Button>
+              </div>
+              <label className="flex h-10 cursor-pointer items-center justify-center rounded-lg border border-dashed border-[#d9d4c8] text-sm">
+                <input
+                  data-testid="vault-upload"
+                  aria-label="Upload a document"
+                  className="sr-only"
+                  type="file"
+                  accept=".pdf,.docx,.xlsx,.csv,.txt,.md,application/pdf,text/plain"
+                  onChange={(event) => {
+                    void onUpload(event.target.files);
+                    event.target.value = "";
+                  }}
+                />
+                Upload PDF, DOCX, XLSX, or TXT
+              </label>
+              {documents.length === 0 ? (
+                <p data-testid="vault-empty" className="text-sm text-[#8a867c]">
+                  No documents in this workspace.
+                </p>
+              ) : (
+                <ul className="space-y-2">
+                  {documents.map((doc) => (
+                    <li key={doc.id} data-testid="vault-doc" className="flex items-center justify-between gap-3 text-sm">
+                      <span className="min-w-0 truncate">
+                        {doc.filename}
+                        <span className="ml-2 text-xs text-[#6f6b62]">{doc.chunkCount} chunks</span>
+                      </span>
+                      <button type="button" data-testid="vault-delete" className="text-xs text-[#8a867c]" onClick={() => void onDelete(doc.id)}>
+                        Delete
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          )}
+          <div className="mt-6">
+            <DialogClose asChild>
+              <Button variant="outline" type="button" aria-label="Close vault">
+                Close
+              </Button>
+            </DialogClose>
+          </div>
+        </DialogContent>
+      </Dialog>
+
       <Dialog open={drawerOpen} onOpenChange={setDrawerOpen}>
         <DrawerContent data-testid="auditor-drawer">
-          <DialogTitle>安全核对</DialogTitle>
-          <DialogDescription>给信息部门看的核对页。业务对话里只保留回答。</DialogDescription>
-
+          <DialogTitle>Security & Audit</DialogTitle>
+          <DialogDescription>Plaintext stays on this computer. The router forwards ciphertext only.</DialogDescription>
           <div className="mt-6 space-y-5 text-sm leading-6">
             <section>
-              <h2 className="text-xs tracking-wide text-[#8a867c]">明文与密文</h2>
+              <h2 className="text-xs tracking-wide text-[#8a867c]">Plaintext and ciphertext</h2>
               <div className="mt-2 grid gap-3">
                 <div>
-                  <p className="text-xs text-[#8a867c]">加密前</p>
+                  <p className="text-xs text-[#8a867c]">Before encryption</p>
                   <p data-testid="plaintext-compare" className="mt-1 whitespace-pre-wrap rounded-xl bg-[#f7f6f3] px-3 py-3 text-[13px] leading-6">
-                    {shownAudit?.plain || "还没有发送过加密问题。"}
+                    {shownAudit?.plain || "No encrypted question has been sent yet."}
                   </p>
                 </div>
                 <div>
-                  <p className="text-xs text-[#8a867c]">离开这台电脑的内容</p>
+                  <p className="text-xs text-[#8a867c]">What left this computer</p>
                   <p data-testid="ciphertext-compare" className="mt-1 break-all rounded-xl bg-[#f7f6f3] px-3 py-3 font-mono text-[12px] leading-5 text-[#3f3d38]">
-                    {shownAudit
-                      ? `${shownAudit.ciphertext.slice(0, 96)}… 共 ${shownAudit.ciphertext.length} 个字符`
-                      : "—"}
+                    {shownAudit ? `${shownAudit.ciphertext.slice(0, 96)}… ${shownAudit.ciphertext.length} characters` : "—"}
                   </p>
                 </div>
               </div>
             </section>
-
             <section>
-              <h2 className="text-xs tracking-wide text-[#8a867c]">硬件指纹</h2>
+              <h2 className="text-xs tracking-wide text-[#8a867c]">Hardware fingerprint</h2>
               <p data-testid="hardware-fingerprint" className="mt-2 break-all font-mono text-[12px] leading-5">
                 {hardware.fingerprint}
               </p>
@@ -860,9 +1106,30 @@ export function App() {
                 {hardware.claim}
               </p>
             </section>
-
             <section>
-              <h2 className="text-xs tracking-wide text-[#8a867c]">锚定交易</h2>
+              <h2 className="text-xs tracking-wide text-[#8a867c]">Retrieved chunk provenance</h2>
+              {shownAudit?.provenance.length ? (
+                <ul data-testid="chunk-provenance" className="mt-2 space-y-2">
+                  {shownAudit.provenance.map((row) => (
+                    <li key={row.chunk_sha256} data-testid="chunk-provenance-row" className="rounded-xl bg-[#f7f6f3] px-3 py-2 text-[12px] leading-5">
+                      <p>
+                        {row.filename} · {row.location}
+                      </p>
+                      <p data-testid="chunk-sha" className="break-all font-mono text-[#3f3d38]">
+                        {row.chunk_sha256}
+                      </p>
+                      <p data-testid="bm25-score">bm25 {row.bm25_score}</p>
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <p data-testid="chunk-provenance" className="mt-2 text-[13px] text-[#6f6b62]">
+                  No passages were retrieved for this turn.
+                </p>
+              )}
+            </section>
+            <section>
+              <h2 className="text-xs tracking-wide text-[#8a867c]">Receipt anchor</h2>
               <p data-testid="anchor-tx" className="mt-2 break-all font-mono text-[12px] leading-5">
                 {shownAudit?.txHash || "—"}
               </p>
@@ -873,22 +1140,20 @@ export function App() {
                 {anchorStatusText(status)}
               </p>
               <p data-testid="anchor-mode" className="text-[13px] text-[#6f6b62]">
-                {shownAudit?.anchorNote || "尚无锚定记录"}
+                {shownAudit?.anchorNote || "No anchor yet"}
               </p>
             </section>
-
             <section>
-              <h2 className="text-xs tracking-wide text-[#8a867c]">推理来源</h2>
+              <h2 className="text-xs tracking-wide text-[#8a867c]">Inference source</h2>
               <p data-testid="inference-source" className="mt-1 text-[13px]">
                 {inferenceText}
               </p>
             </section>
           </div>
-
           <div className="mt-6">
             <DialogClose asChild>
-              <Button variant="outline" aria-label="关闭">
-                关闭
+              <Button variant="outline" aria-label="Close">
+                Close
               </Button>
             </DialogClose>
           </div>

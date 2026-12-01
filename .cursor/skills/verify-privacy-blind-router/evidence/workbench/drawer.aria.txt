@@ -1,19 +1,37 @@
-- dialog "安全核对":
-  - heading "安全核对" [level=2]
-  - paragraph: 给信息部门看的核对页。业务对话里只保留回答。
-  - heading "明文与密文" [level=2]
-  - paragraph: 加密前
-  - paragraph: 差旅报销的特殊代号和审批人分别是什么？ 第二章 报销代号与审批 特殊代号：青岚-7741 报销须在发票开具后 30 日内提交。 审批人是财务负责人林知夏。 超过两万元的差旅需要副总裁加签。
-  - paragraph: 离开这台电脑的内容
-  - paragraph: QxDfe/doJw0GMfclG38jht7y3WeYNlAZmzcTEgiqw7YHfzhzHnFaXktlgHjjAGQdN3DmPONx0dSForV7h0V8b0kAua5JkDUj… 共 784 个字符
-  - heading "硬件指纹" [level=2]
+- dialog "Security & Audit":
+  - heading "Security & Audit" [level=2]
+  - paragraph: Plaintext stays on this computer. The router forwards ciphertext only.
+  - heading "Plaintext and ciphertext" [level=2]
+  - paragraph: Before encryption
+  - paragraph: Which finance reference code is recorded? Finance reference code CANARY-FINANCE-5501 is recorded for the Q4 close. Finance reference code CANARY-FINANCE-5501 is recorded for the Q4 close. Finance reference code CANARY-FINANCE-5501 is recorded for the Q4 close. Account | Code | Amount Travel | CANARY-XLSX-9920 | 100
+  - paragraph: What left this computer
+  - paragraph: f8py/POYlKMCWmklsrc5t4ML6zT9x40N8AqQIwZsuFim+5E+UeKKeaEM9YvD6Rpa9rXQErkEm4mVVLe0s4cJfDFyjo/0+8OF… 1516 characters
+  - heading "Hardware fingerprint" [level=2]
   - paragraph: 8e003bd515aff085064062554ce7f431ea05a6c87604e258e9b80af3a10f1832
-  - paragraph: mock-v1 演示证明。这次没有向 Phala 或 NEAR 索取远程报告。
-  - paragraph: 加密公钥已核对，与出厂信任根一致。
-  - heading "锚定交易" [level=2]
-  - paragraph: "0xbfc673c7dbbe665f85db285b916c0d9219bf1573227ee98ba2b5fa680a399d80"
-  - paragraph: 校验通过
-  - paragraph: 本地模拟锚定，未广播上链
-  - heading "推理来源" [level=2]
-  - paragraph: 演示存根，未调用外部模型
-  - button "关闭"
+  - paragraph: mock-v1 demo attestation. No remote report was requested from Phala or NEAR.
+  - paragraph: The encryption public key matches the pinned trust root.
+  - heading "Retrieved chunk provenance" [level=2]
+  - list:
+    - listitem:
+      - paragraph: finance-note.txt · paragraphs 1-1
+      - paragraph: 9e4f0bcc074bb668f4dfb9b29ea4324e4cedec036b871cc7eabbd1a1feff93d7
+      - paragraph: bm25 5
+    - listitem:
+      - paragraph: finance-note.txt · paragraphs 1-1
+      - paragraph: 9e4f0bcc074bb668f4dfb9b29ea4324e4cedec036b871cc7eabbd1a1feff93d7
+      - paragraph: bm25 5
+    - listitem:
+      - paragraph: finance-note.txt · paragraphs 1-1
+      - paragraph: 9e4f0bcc074bb668f4dfb9b29ea4324e4cedec036b871cc7eabbd1a1feff93d7
+      - paragraph: bm25 5
+    - listitem:
+      - paragraph: "q4-budget.xlsx · Sheet: Q4_Budget (rows 1-2)"
+      - paragraph: b06ceaa56abbd1b014f00e26bc991f81034b1f7593ac1756d81217906e0655cb
+      - paragraph: bm25 1
+  - heading "Receipt anchor" [level=2]
+  - paragraph: "0xad22dc734b30e9e884469a2af6810c34ddddb15e23fb00664c275cbf0b8239b9"
+  - paragraph: Verified
+  - paragraph: simulated local anchor, not broadcast to a chain
+  - heading "Inference source" [level=2]
+  - paragraph: Demo stub, no external model call
+  - button "Close"

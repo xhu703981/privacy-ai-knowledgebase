@@ -42,12 +42,12 @@ const USAGE_FILE = process.env.USAGE_FILE || path.join(process.cwd(), "data", "u
 const DEMO_API_KEY = process.env.DEMO_API_KEY || "sk-demo-blind-router";
 const TENANT = {
   id: process.env.TENANT_ID || "demo-enterprise",
-  name: process.env.TENANT_NAME || "演示企业",
+  name: process.env.TENANT_NAME || "Acme",
   apiKey: DEMO_API_KEY,
   plan: process.env.TENANT_PLAN || "pilot",
 };
 
-console.log("[BLIND-ROUTER] 启动自检通过：本进程没有飞地私钥，也没有模型 API Key。");
+console.log("[BLIND-ROUTER] Startup check passed: this process has no enclave private key and no model API key.");
 console.log(`[BLIND-ROUTER] 上游飞地 ${TEE_UPSTREAM} 。本服务不会改密文，也没有解密步骤。`);
 console.log(
   `[BLIND-ROUTER] 锚定模式 ${anchorModeLabel()}。账本只记录回执摘要。未配置链上私钥时交易哈希是本地模拟，不是广播上链。`,

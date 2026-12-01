@@ -1,41 +1,41 @@
-# Local TXT/PDF retrieval
+# Local retrieval through kb-vault
 
-The employee uploads a TXT or PDF. The browser splits it on blank lines and scores chunks locally. Only the winning snippet is sealed into the prompt. Other paragraphs never leave the page. The enclave does not keep a second plaintext copy of the file.
+The workbench asks `kb-vault` on port 8642 for the top passages in the active workspace. The browser encrypts those passages with the question. It does not keep a second plaintext index, and it does not fall back to browser-side chunking while the vault is locked.
 
 ## Sub-features
 
-- `rag-empty` shows `尚未上传` under 「企业知识库文档上传」.
-- `rag-txt` lists `samples/acme-travel-policy.txt` after upload.
-- `rag-hit` puts the travel-code paragraph into the encrypted prompt and leaves the cafeteria paragraph out.
-- `rag-pdf` chunks `samples/acme-note.pdf` and can return `PDF-TOKEN-5521` inside the decrypted answer only.
+- `vault-locked` shows `Vault Locked` and `Manage docs`. Upload and retrieve return 423 until unlock.
+- `vault-upload` accepts PDF, DOCX, XLSX, CSV, TXT, and MD inside the vault modal.
+- `rag-hit` puts the matching passage into the encrypted prompt and shows a source tag such as `acme-policy.pdf · p. 2`.
+- `scanned-pdf` rejects a PDF with no extractable text and does not store an empty chunk.
 
 ## How to get to it (user POV)
 
-- Open the workbench and wait for the green capsule.
-- Choose 「企业知识库文档上传」, which labels `[data-testid="file-input"]` (accessible name `上传知识文件`).
-- Choose 「财务制度问答」, or ask in the box named `问题`.
-- The answer quotes the hit. The drawer’s 加密前 block shows the same paragraph. The conversation does not show a separate “snippet debug” card.
+- Open the workbench and wait for `Hardware E2EE Verified`.
+- Open Manage docs, create or unlock the vault, choose a workspace, and upload a file.
+- Choose a scenario card, or ask in the box named `Question`.
+- The answer quotes the hit and shows a source tag. Security & Audit lists the chunk hash. The conversation does not show a separate snippet-debug card.
 
 ## Driving it with Playwright
 
 Preconditions:
 
-- Doctor passes.
-- Reload so the knowledge list shows `[data-testid="kb-empty"]`.
-- The file input accepts `.txt` and `.pdf` only.
+- Doctor passes, including port 8642.
+- The vault passphrase for this drive is `vault-demo-passphrase`.
+- `./scripts/verify-kb-vault.sh` is the full empirical drive: lock, byte scan, formats, scanned PDF, workspace isolation, and the browser round trip.
 
-- **Upload the policy.** `setInputFiles` on `[data-testid="file-input"]` with `samples/acme-travel-policy.txt`. `[data-testid="kb-file"]` contains `acme-travel-policy.txt`.
-- **Ask the code.** Click `[data-testid="scenario-finance"]`.
-- **See the hit.** `[data-testid="assistant-text"]` contains `青岚-7741` and `林知夏`. It does not contain `番茄牛腩`.
-- **See it in the drawer.** Click `[data-testid="receipt-mark"]`. `[data-testid="plaintext-compare"]` contains `青岚-7741`. `[data-testid="ciphertext-compare"]` does not.
-- **Confirm the wire.** The POST body does not contain `青岚` or `番茄牛腩`.
-- **PDF.** Reload, upload `samples/acme-note.pdf`, and ask `文档里的 PDF-TOKEN 是多少？`. `[data-testid="kb-file"]` contains `acme-note.pdf`. The assistant text contains `PDF-TOKEN-5521`. The POST body does not. The first PDF parse loads a worker and can take longer than a TXT upload. The combined drive helper does not run this PDF step.
-- **Proof.** Screenshot the answer and the drawer. Save the POST body next to them.
+- **Unlock.** Click `[data-testid="vault-status"]`. Fill `[data-testid="vault-passphrase"]`. Click `[data-testid="vault-init"]` on a new vault, then `[data-testid="vault-unlock"]`.
+- **Upload.** Select the workspace, then `setInputFiles` on `[data-testid="vault-upload"]`. `[data-testid="vault-doc"]` lists the file and its chunk count.
+- **Ask.** Click `[data-testid="scenario-finance"]` or `[data-testid="scenario-policy"]` after selecting the matching workspace.
+- **See the hit.** `[data-testid="assistant-text"]` contains the canary. `[data-testid="source-tag"]` names the file and location.
+- **See it in the drawer.** Click `[data-testid="receipt-mark"]`. `[data-testid="plaintext-compare"]` contains the canary. `[data-testid="ciphertext-compare"]` does not. `[data-testid="chunk-provenance"]` lists filename, location, `chunk_sha256`, and BM25 score.
+- **Confirm the wire.** The POST body does not contain the canary.
+- **Proof.** Screenshot the idle workbench, the vault modal, the answer, the drawer, and the fused badge.
 
 ## Gotchas
 
-- Retrieval is not “send the whole file”. `番茄牛腩` in the answer means the cafeteria chunk was sealed too, which fails this feature.
-- Removing a file uses the button named `移除 acme-travel-policy.txt`. The list is in memory only; a reload clears it.
-- A PDF that is only a scan, with no text layer, shows `[data-testid="kb-error"]` and adds no chunk. Do not treat that as a successful upload.
-- Do not assert on the native “Choose files” control. The input is clipped off screen; the visible control is `企业知识库文档上传`.
-- The server must not be given a plaintext copy of the upload. The snippet is already inside the encrypted prompt.
+- A locked vault must not search documents in the browser. The question stays on the page and nothing is posted to 8640.
+- A scanned PDF returns `scanned_pdf_unsupported` and adds no document.
+- `CANARY-FINANCE-5501` uploaded to Finance must return no hits when the query workspace is Legal.
+- Deleting a document uses the button inside `[data-testid="vault-doc"]`. The file is removed from the encrypted database and the blob directory.
+- Do not assert on the native file dialog. The visible control is `Upload PDF, DOCX, XLSX, or TXT`.

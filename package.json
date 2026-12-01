@@ -2,7 +2,7 @@
   "name": "privacy-ai-blind-router",
   "private": true,
   "type": "module",
-  "description": "企业隐私 AI 盲路由演示：浏览器混合加密，路由只搬运密文，飞地内解密推理。",
+  "description": "Privacy AI blind router: the browser encrypts, the router forwards ciphertext, and the vault stays local.",
   "scripts": {
     "start": "bash start.sh",
     "stop": "bash scripts/stop.sh",

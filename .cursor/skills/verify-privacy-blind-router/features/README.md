@@ -7,7 +7,7 @@ This directory is the maintained source for verifying the commercial workbench o
 - Launch with `./start.sh --detach` from the repo root after `npm install`.
 - Set `USAGE_FILE=$PWD/.run/verify-usage.json` so the run does not write the demo's `data/usage.json`.
 - Workbench: `http://127.0.0.1:4317`. Router: `http://127.0.0.1:8640`. Enclave: `http://127.0.0.1:8641`.
-- Demo API key `sk-demo-blind-router` is sent from `frontend/public/config.json`. The workbench does not show a key field. Tenant name is `演示企业`.
+- Demo API key `sk-demo-blind-router` is sent from `frontend/public/config.json`. The workbench does not show a key field. Tenant name is `Acme`. The local knowledge base is kb-vault on port 8642. `./scripts/verify-kb-vault.sh` is the vault drive. Selectors that changed with the English workbench: `workspace-select`, `vault-status`, `vault-modal`, `vault-passphrase`, `vault-unlock`, `vault-lock`, `vault-upload`, `vault-doc`, `source-tag`, `chunk-provenance`, `chunk-sha`. Run `/maintain-verification-skill` when those move again.
 - No model API key and no chain private key.
 - Sample files: `samples/acme-travel-policy.txt` and `samples/acme-note.pdf`.
 - Run `.cursor/skills/verify-privacy-blind-router/scripts/doctor.sh` and require it to pass.

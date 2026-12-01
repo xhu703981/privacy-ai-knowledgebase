@@ -1,0 +1,10 @@
+sqlcipher3==0.5.4
+argon2-cffi==23.1.0
+fastapi==0.115.6
+uvicorn==0.34.0
+python-multipart==0.0.20
+pymupdf==1.25.1
+python-docx==1.1.2
+openpyxl==3.1.5
+rank-bm25==0.2.2
+cryptography==43.0.3

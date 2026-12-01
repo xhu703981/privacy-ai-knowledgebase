@@ -1,0 +1,159 @@
+export type VaultStatus = {
+  initialized: boolean;
+  unlocked: boolean;
+  workspaceCount: number;
+  documentCount: number;
+  encryptionMode: string;
+};
+
+export type Workspace = {
+  id: string;
+  name: string;
+  documentCount: number;
+};
+
+export type VaultDocument = {
+  id: string;
+  workspaceId: string;
+  filename: string;
+  chunkCount: number;
+  docSha256: string;
+  byteLength: number;
+};
+
+export type RetrievedChunk = {
+  chunk_id: string;
+  document_id: string;
+  filename: string;
+  location: string;
+  score: number;
+  chunk_sha256: string;
+  text: string;
+};
+
+export class VaultLockedError extends Error {
+  constructor() {
+    super("The vault is locked.");
+    this.name = "VaultLocked";
+  }
+}
+
+export const SEEDED_WORKSPACES: Workspace[] = [
+  { id: "general", name: "General", documentCount: 0 },
+  { id: "legal", name: "Legal", documentCount: 0 },
+  { id: "finance", name: "Finance", documentCount: 0 },
+];
+
+async function readError(response: Response): Promise<string> {
+  try {
+    const body = (await response.json()) as { detail?: { error?: string; message?: string } | string };
+    if (typeof body.detail === "string") return body.detail;
+    if (body.detail?.message) return body.detail.message;
+    if (body.detail?.error === "scanned_pdf_unsupported") {
+      return "This PDF has no extractable text. Scanned image PDFs are not indexed.";
+    }
+    if (body.detail?.error === "bad-passphrase") return "The passphrase was not accepted.";
+    if (body.detail?.error === "already-initialized") return "This vault is already created.";
+    if (body.detail?.error) return body.detail.error;
+  } catch {
+    /* ignore */
+  }
+  return `The vault returned HTTP ${response.status}.`;
+}
+
+export async function fetchVaultStatus(vaultUrl: string): Promise<VaultStatus> {
+  const response = await fetch(`${vaultUrl}/vault/status`, { cache: "no-store" });
+  if (!response.ok) throw new Error(await readError(response));
+  return (await response.json()) as VaultStatus;
+}
+
+export async function initVault(vaultUrl: string, passphrase: string): Promise<VaultStatus> {
+  const response = await fetch(`${vaultUrl}/vault/init`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ passphrase }),
+  });
+  if (!response.ok) throw new Error(await readError(response));
+  return (await response.json()) as VaultStatus;
+}
+
+export async function unlockVault(vaultUrl: string, passphrase: string): Promise<VaultStatus> {
+  const response = await fetch(`${vaultUrl}/vault/unlock`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ passphrase }),
+  });
+  if (!response.ok) throw new Error(await readError(response));
+  return (await response.json()) as VaultStatus;
+}
+
+export async function lockVault(vaultUrl: string): Promise<VaultStatus> {
+  const response = await fetch(`${vaultUrl}/vault/lock`, { method: "POST" });
+  if (!response.ok) throw new Error(await readError(response));
+  return (await response.json()) as VaultStatus;
+}
+
+export async function fetchWorkspaces(vaultUrl: string): Promise<Workspace[]> {
+  const response = await fetch(`${vaultUrl}/workspaces`, { cache: "no-store" });
+  if (response.status === 423) throw new VaultLockedError();
+  if (!response.ok) throw new Error(await readError(response));
+  const body = (await response.json()) as { workspaces: Workspace[] };
+  return body.workspaces;
+}
+
+export async function createWorkspace(vaultUrl: string, name: string): Promise<Workspace> {
+  const response = await fetch(`${vaultUrl}/workspaces`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ name }),
+  });
+  if (response.status === 423) throw new VaultLockedError();
+  if (!response.ok) throw new Error(await readError(response));
+  return (await response.json()) as Workspace;
+}
+
+export async function fetchDocuments(vaultUrl: string, workspaceId: string): Promise<VaultDocument[]> {
+  const response = await fetch(`${vaultUrl}/documents?workspace_id=${encodeURIComponent(workspaceId)}`, { cache: "no-store" });
+  if (response.status === 423) throw new VaultLockedError();
+  if (!response.ok) throw new Error(await readError(response));
+  const body = (await response.json()) as { documents: VaultDocument[] };
+  return body.documents;
+}
+
+export async function uploadDocument(vaultUrl: string, workspaceId: string, file: File): Promise<VaultDocument> {
+  const form = new FormData();
+  form.set("workspace_id", workspaceId);
+  form.set("file", file);
+  const response = await fetch(`${vaultUrl}/documents`, { method: "POST", body: form });
+  if (response.status === 423) throw new VaultLockedError();
+  if (!response.ok) throw new Error(await readError(response));
+  return (await response.json()) as VaultDocument;
+}
+
+export async function deleteDocument(vaultUrl: string, documentId: string): Promise<void> {
+  const response = await fetch(`${vaultUrl}/documents/${encodeURIComponent(documentId)}`, { method: "DELETE" });
+  if (response.status === 423) throw new VaultLockedError();
+  if (!response.ok) throw new Error(await readError(response));
+}
+
+export async function retrieveChunks(vaultUrl: string, workspaceId: string, query: string, topK = 4): Promise<RetrievedChunk[]> {
+  const response = await fetch(`${vaultUrl}/retrieve`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ workspace_id: workspaceId, query, top_k: topK }),
+  });
+  if (response.status === 423) throw new VaultLockedError();
+  if (!response.ok) throw new Error(await readError(response));
+  const body = (await response.json()) as { chunks?: RetrievedChunk[] };
+  return body.chunks || [];
+}
+
+export function passageBlock(chunks: RetrievedChunk[]): string {
+  if (!chunks.length) return "No passages were retrieved for this workspace.";
+  return chunks
+    .map(
+      (chunk, index) =>
+        `--- passage ${index + 1} | ${chunk.filename} | ${chunk.location} | ${chunk.chunk_sha256} | ${chunk.score.toFixed(2)} ---\n${chunk.text}`,
+    )
+    .join("\n\n");
+}

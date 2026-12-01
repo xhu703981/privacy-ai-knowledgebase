@@ -87,7 +87,7 @@ async function placeAnchor(receiptId, receiptSha256, notes) {
   store.anchors[record.receiptId] = record;
   saveLedger(store);
   console.log(
-    `[BLIND-ROUTER][ANCHOR] receipt=${record.receiptId} sha256=${receiptSha256} mode=${mode} tx=${txHash} 账本只记录摘要，不含明文也不含密文。`,
+    `[BLIND-ROUTER][ANCHOR] receipt=${record.receiptId} sha256=${receiptSha256} mode=${mode} tx=${txHash} The ledger records the digest only. No plaintext and no ciphertext.`,
   );
   return record;
 }
@@ -98,9 +98,9 @@ export async function anchorReceipt(receipt) {
   }
   const receiptSha256 = await receiptDigest(receipt);
   return placeAnchor(receipt.body.receiptId, receiptSha256, {
-    simulated: "本地模拟锚定，未广播上链",
-    evm: "已提交到配置的 EVM 网络，链上数据只有回执摘要",
-    fallback: "链上提交失败，已回退本地模拟锚定",
+    simulated: "simulated local anchor, not broadcast to a chain",
+    evm: "Submitted to the configured EVM network. The chain stores only the receipt digest.",
+    fallback: "Chain submission failed. Fell back to a simulated local anchor.",
   });
 }
 
@@ -118,9 +118,9 @@ export async function anchorCiphertextForward(fields) {
     }),
   );
   return placeAnchor(fields.forwardId, digest, {
-    simulated: "只锚定密文摘要，未保存密文，也没有用户明文。本地模拟锚定，未广播上链",
-    evm: "已提交到配置的 EVM 网络，链上数据只有密文摘要",
-    fallback: "链上提交失败，已回退本地模拟锚定",
+    simulated: "Ciphertext digest only. The ciphertext and the plaintext were not stored. simulated local anchor, not broadcast to a chain",
+    evm: "Submitted to the configured EVM network. The chain stores only the ciphertext digest.",
+    fallback: "Chain submission failed. Fell back to a simulated local anchor.",
   });
 }
 

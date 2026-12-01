@@ -13,7 +13,7 @@ When `TEE_PROVIDER=chutes`, the workbench must not use the demo enclave key. The
 ## How to get to it (user POV)
 
 - The default `./start.sh` launch is the demo enclave, not Chutes. This path is reached by the workbench seeing `channel: "chutes"` from `8641`.
-- The red capsule is `⚠️ 安全环境异常·已熔断`. The question box and the scenario cards stay disabled.
+- The red capsule is `Circuit breaker open`. The question box and the scenario cards stay disabled.
 - Open the capsule to read Intel TDX and NVIDIA status. That drawer must not say the demo stub or `mock-v1` is the Chutes result.
 
 ## Driving it with Playwright
@@ -24,7 +24,7 @@ Preconditions:
 - Do not invent a Chutes API key. This drive does not perform encrypted inference.
 
 - **Shape-valid fuse.** Route `/v1/channel` to `chutes`. Route `/v1/chutes/verify` to one failed-list instance with a matching quote and one ordinary instance whose quote matches but `dcapRan` is false, `gpuRan` is false, and `rsa` is `absent`. Open the workbench. The badge `data-state` is `failed`, `data-channel` is `chutes`, and the question box is disabled. `/v1/attestation` is not requested.
-- **Drawer.** Click the capsule. The claim says `密码学证明未通过`. The text does not contain `DCAP 已通过`, `密码学证明已通过`, `mock-v1`, `演示存根`, or the demo fingerprint. It does mention Intel TDX and NVIDIA.
+- **Drawer.** Click the capsule. The claim says `Cryptographic attestation did not pass`. The text does not contain `GPU attestation passed`, `cryptographic attestation passed`, `mock-v1`, `Demo stub`, or the demo fingerprint. It does mention Intel TDX and NVIDIA. A helper `UpToDate` line is qualified with `did not accept` when `report_data` does not match.
 - **Substituted key.** Reload with the same flags set to `UpToDate` / GPU pass / RSA pass, but the quote's `report_data` left empty. The badge stays `failed` and the drawer still does not claim a cryptographic pass.
 - **No send.** No POST to `/v1/chat/completions` occurs. The canary is not introduced by this drive.
 

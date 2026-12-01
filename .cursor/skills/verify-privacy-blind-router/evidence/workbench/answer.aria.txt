@@ -1,9 +1,13 @@
 - main:
-  - button "🛡️ 硬件级端到端加密已开启（零留存）"
-  - region "对话":
-    - paragraph: 差旅报销的特殊代号和审批人分别是什么？
-    - paragraph: 根据企业知识库，相关记载如下。 第二章 报销代号与审批 特殊代号：青岚-7741 报销须在发票开具后 30 日内提交。 审批人是财务负责人林知夏。 超过两万元的差旅需要副总裁加签。
-    - button "[已通过防窃听验签]"
-  - textbox "问题":
-    - /placeholder: 输入问题，发送前会在这台电脑上加密
-  - button "发送" [disabled]
+  - button "Hardware E2EE Verified"
+  - region "Conversation":
+    - paragraph: Which finance reference code is recorded?
+    - paragraph: "From the company knowledge base: Finance reference code CANARY-FINANCE-5501 is recorded for the Q4 close. Finance reference code CANARY-FINANCE-5501 is recorded for the Q4 close. Finance reference code CANARY-FINANCE-5501 is recorded for the Q4 close. Account | Code | Amount Travel | CANARY-XLSX-9920 | 100"
+    - button "finance-note.txt · paragraphs 1-1"
+    - button "finance-note.txt · paragraphs 1-1"
+    - button "finance-note.txt · paragraphs 1-1"
+    - 'button "q4-budget.xlsx · Sheet: Q4_Budget (rows 1-2)"'
+    - button "[Verified E2EE]"
+  - textbox "Question":
+    - /placeholder: Ask a question. It is encrypted on this computer before it is sent.
+  - button "Send" [disabled]

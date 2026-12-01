@@ -1,19 +1,21 @@
-- dialog "安全核对":
-  - heading "安全核对" [level=2]
-  - paragraph: 给信息部门看的核对页。业务对话里只保留回答。
-  - heading "明文与密文" [level=2]
-  - paragraph: 加密前
-  - paragraph: 还没有发送过加密问题。
-  - paragraph: 离开这台电脑的内容
+- dialog "Security & Audit":
+  - heading "Security & Audit" [level=2]
+  - paragraph: Plaintext stays on this computer. The router forwards ciphertext only.
+  - heading "Plaintext and ciphertext" [level=2]
+  - paragraph: Before encryption
+  - paragraph: No encrypted question has been sent yet.
+  - paragraph: What left this computer
   - paragraph: —
-  - heading "硬件指纹" [level=2]
-  - paragraph: 尚未建立。当前是 Chutes 模式，没有改用演示飞地密钥。
-  - paragraph: 目录 confidential_compute：是 证明随机数：浏览器生成的 64 位十六进制，回显一致 Intel TDX DCAP：未运行 TD debug：未确认关闭 report_data 绑定：浏览器独立计算一致 NVIDIA GPU：未运行 密钥持有签名：缺失，不能视为通过 模型：Qwen/Qwen3.8-27B-TEE chute：9ecb73cc-909b-5334-9cd8-74985945cff5 实例：没有可加密的实例 MRTD：证明未返回 未通过的实例：2 没有实例同时通过全部检查。
-  - paragraph: 密码学证明未通过。形状正确的证据不是 DCAP 通过。
-  - heading "锚定交易" [level=2]
+  - heading "Hardware fingerprint" [level=2]
+  - paragraph: Not established. Chutes mode is on, and the demo enclave key was not used.
+  - paragraph: "Catalog confidential_compute: yes Attestation nonce: 64 hex characters generated in the browser, echo matches Intel TDX DCAP: not run TD debug: not confirmed disabled report_data binding: the browser recomputed the same value NVIDIA GPU: not run Key-possession signature: absent, which is not a pass Model: Qwen/Qwen3.8-27B-TEE Chute: 9ecb73cc-909b-5334-9cd8-74985945cff5 Instance: no instance is available to encrypt to MRTD: not returned Instances that did not pass: 2 No instance passed every check."
+  - paragraph: Cryptographic attestation did not pass. Well-formed evidence is not a DCAP pass.
+  - heading "Retrieved chunk provenance" [level=2]
+  - paragraph: No passages were retrieved for this turn.
+  - heading "Receipt anchor" [level=2]
   - paragraph: —
-  - paragraph: 尚无锚定记录
-  - paragraph: 尚无锚定记录
-  - heading "推理来源" [level=2]
-  - paragraph: Chutes 模式已打开，Intel TDX 与 NVIDIA 证明没有完成，没有调用模型。
-  - button "关闭"
+  - paragraph: No anchor yet
+  - paragraph: No anchor yet
+  - heading "Inference source" [level=2]
+  - paragraph: Chutes mode is on. Intel TDX and NVIDIA attestation did not finish. No model was called.
+  - button "Close"

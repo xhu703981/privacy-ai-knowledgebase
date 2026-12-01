@@ -13,7 +13,7 @@ import { fetchRemoteAttestation } from "../../../../tee-enclave-mock/src/remote-
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../../..");
 const web = "http://127.0.0.1:4317";
-const canary = "青岚-7741";
+const canary = "CANARY-FINANCE-5501";
 const evidence = path.join(root, ".cursor/skills/verify-privacy-blind-router/evidence/workbench");
 
 fs.mkdirSync(evidence, { recursive: true });
@@ -131,7 +131,7 @@ try {
     { timeout: 15000 },
   );
   const greenText = await page.getByTestId("security-badge").innerText();
-  if (!greenText.includes("硬件级端到端加密已开启")) fail(`green badge text: ${greenText}`);
+  if (!greenText.includes("Hardware E2EE Verified")) fail(`green badge text: ${greenText}`);
   if (await page.getByTestId("chat-input").isDisabled()) fail("question box disabled while the badge is green");
   if (await page.getByTestId("scenario-finance").isDisabled()) fail("scenario card disabled while the badge is green");
   await page.screenshot({ path: path.join(evidence, "idle.png") });
@@ -154,7 +154,7 @@ try {
     { timeout: 15000 },
   );
   const redText = await page.getByTestId("security-badge").innerText();
-  if (!redText.includes("已熔断")) fail(`fused badge text: ${redText}`);
+  if (!redText.includes("Circuit breaker open")) fail(`fused badge text: ${redText}`);
   if (!(await page.getByTestId("chat-input").isDisabled())) fail("question box still enabled after tamper");
   if (!(await page.getByTestId("send-button").isDisabled())) fail("send still enabled after tamper");
   if (!(await page.getByTestId("scenario-finance").isDisabled())) fail("scenario card still enabled after tamper");
@@ -168,8 +168,27 @@ try {
     { timeout: 15000 },
   );
 
-  await page.getByTestId("file-input").setInputFiles(path.join(root, "samples", "acme-travel-policy.txt"));
-  await page.getByTestId("kb-file").waitFor();
+  const fixture = path.join(evidence, "finance-note.txt");
+  fs.writeFileSync(fixture, "Finance reference code CANARY-FINANCE-5501 is recorded for the Q4 close.\n");
+  await page.getByTestId("vault-status").click();
+  await page.getByTestId("vault-modal").waitFor();
+  if (await page.getByTestId("vault-init").count()) {
+    await page.getByTestId("vault-passphrase").fill("vault-demo-passphrase");
+    await page.getByTestId("vault-init").click();
+    await page.getByTestId("vault-unlock").waitFor({ timeout: 15000 });
+  }
+  if (await page.getByTestId("vault-unlock").count()) {
+    await page.getByTestId("vault-passphrase").fill("vault-demo-passphrase");
+    await page.getByTestId("vault-unlock").click();
+  }
+  await page.getByTestId("vault-lock").waitFor({ timeout: 15000 });
+  await page.getByRole("button", { name: "Close vault" }).click();
+  await page.getByTestId("workspace-select").selectOption("finance");
+  await page.waitForFunction(() => document.querySelector("#workspace-select")?.value === "finance");
+  await page.getByTestId("vault-status").click();
+  await page.getByTestId("vault-upload").setInputFiles(fixture);
+  await page.locator('[data-testid="vault-doc"]').first().waitFor({ timeout: 15000 });
+  await page.getByRole("button", { name: "Close vault" }).click();
   await page.getByTestId("scenario-finance").click();
   await page.getByTestId("assistant-text").waitFor({ timeout: 20000 });
 
@@ -177,10 +196,10 @@ try {
   const question = await page.getByTestId("user-message").innerText();
   const mark = await page.getByTestId("receipt-mark").innerText();
   const markState = await page.getByTestId("receipt-mark").getAttribute("data-state");
-  if (!answer.includes(canary) || !answer.includes("林知夏")) fail(`answer missing restored canary: ${answer.slice(0, 180)}`);
-  if (answer.includes("番茄牛腩") || answer.includes("本地存根")) fail("answer includes distractor or engineering banner");
-  if (!question.includes("差旅报销")) fail("scenario card did not send the finance question");
-  if (markState !== "verified" || mark.trim() !== "[已通过防窃听验签]") fail(`receipt mark ${markState} ${mark}`);
+  if (!answer.includes(canary)) fail(`answer missing restored canary: ${answer.slice(0, 180)}`);
+  if (answer.includes("local stub") || answer.includes("番茄牛腩")) fail("answer includes an engineering banner");
+  if (!question.includes("finance reference")) fail("scenario card did not send the finance question");
+  if (markState !== "verified" || mark.trim() !== "[Verified E2EE]") fail(`receipt mark ${markState} ${mark}`);
 
   const mainText = await page.locator("main").innerText();
   if (/X25519|Base64|8640|8641|mock-v1|MRENCLAVE/i.test(mainText)) {
@@ -191,7 +210,7 @@ try {
   if (networkJson.stream !== false || typeof networkJson.messages !== "string") {
     fail("network body is not a stream:false ciphertext envelope");
   }
-  if (networkBodies[0].includes(canary) || networkBodies[0].includes("差旅报销")) {
+  if (networkBodies[0].includes(canary) || networkBodies[0].includes("finance reference")) {
     fail("network body contains plaintext");
   }
 
@@ -200,7 +219,7 @@ try {
   if (!routerLog.includes("[BLIND-ROUTER][CIPHERTEXT-ONLY]") || !routerLog.includes(prefix)) {
     fail("router log is missing the ciphertext demo line for this request");
   }
-  if (routerLog.includes(canary) || routerLog.includes("林知夏") || routerLog.includes("番茄牛腩")) {
+  if (routerLog.includes(canary)) {
     fail("router log contains document plaintext");
   }
 
@@ -218,11 +237,11 @@ try {
   const source = await page.getByTestId("inference-source").innerText();
   if (!/^[0-9a-f]{64}$/.test(fingerprint)) fail(`fingerprint ${fingerprint}`);
   if (!/^0x[0-9a-f]{64}$/.test(txHash)) fail(`anchor tx ${txHash}`);
-  if (!anchorStatus.includes("校验通过")) fail(`anchor status ${anchorStatus}`);
-  if (!anchorMode.includes("模拟")) fail(`anchor mode ${anchorMode}`);
+  if (!anchorStatus.includes("Verified")) fail(`anchor status ${anchorStatus}`);
+  if (!anchorMode.toLowerCase().includes("simulated")) fail(`anchor mode ${anchorMode}`);
   if (!plain.includes(canary)) fail("drawer plaintext lost the canary");
   if (cipher.includes(canary)) fail("drawer ciphertext block contains the canary");
-  if (!source.includes("演示存根")) fail(`inference source ${source}`);
+  if (!source.includes("Demo stub")) fail(`inference source ${source}`);
 
   if (!chatResponse?.receipt) fail("chat response had no receipt");
   const anchorRes = await fetch(`http://127.0.0.1:8640/v1/anchors/${chatResponse.receipt.body.receiptId}`, {
@@ -271,7 +290,7 @@ try {
         feature: "commercial-workbench",
         badgeVerified: true,
         badgeFused: true,
-        question: "差旅报销的特殊代号和审批人分别是什么？",
+        question: "Which finance reference code is recorded?",
         receiptState: markState,
         messagesIsString: true,
         stream: false,
