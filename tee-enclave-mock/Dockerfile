@@ -1,5 +1,5 @@
 FROM node:22-alpine
-# 镜像内目录与仓库一致，src/index.js 里的 ../../shared 才能解析到同一份协议。
+# Keep the repo layout so src/index.js can resolve ../../shared to the same protocol.
 WORKDIR /app
 COPY tee-enclave-mock/package.json tee-enclave-mock/package-lock.json ./tee-enclave-mock/
 RUN cd tee-enclave-mock && npm ci --omit=dev

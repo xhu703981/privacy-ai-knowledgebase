@@ -3,9 +3,9 @@
   - paragraph: Plaintext stays on this computer. The router forwards ciphertext only.
   - heading "Plaintext and ciphertext" [level=2]
   - paragraph: Before encryption
-  - paragraph: Which finance reference code is recorded? Finance reference code CANARY-FINANCE-5501 is recorded for the Q4 close. Finance reference code CANARY-FINANCE-5501 is recorded for the Q4 close. Finance reference code CANARY-FINANCE-5501 is recorded for the Q4 close. Account | Code | Amount Travel | CANARY-XLSX-9920 | 100
+  - paragraph: Which finance reference code is recorded? Finance reference code CANARY-FINANCE-5501 is recorded for the Q4 close. Finance reference code CANARY-FINANCE-5501 is recorded for the Q4 close. Account | Code | Amount Travel | CANARY-XLSX-9920 | 100
   - paragraph: What left this computer
-  - paragraph: f8py/POYlKMCWmklsrc5t4ML6zT9x40N8AqQIwZsuFim+5E+UeKKeaEM9YvD6Rpa9rXQErkEm4mVVLe0s4cJfDFyjo/0+8OF… 1516 characters
+  - paragraph: drnRNyQuw7GKrUaDNrKBDrPUgjqmKvAvuTGJL32YTWdMnjDVJwJDWxmxR+9gmJiquPwvpGBA6i1+zJb/pvb0SdR7eTL9cpQj… 1240 characters
   - heading "Hardware fingerprint" [level=2]
   - paragraph: 8e003bd515aff085064062554ce7f431ea05a6c87604e258e9b80af3a10f1832
   - paragraph: mock-v1 demo attestation. No remote report was requested from Phala or NEAR.
@@ -21,15 +21,11 @@
       - paragraph: 9e4f0bcc074bb668f4dfb9b29ea4324e4cedec036b871cc7eabbd1a1feff93d7
       - paragraph: bm25 5
     - listitem:
-      - paragraph: finance-note.txt · paragraphs 1-1
-      - paragraph: 9e4f0bcc074bb668f4dfb9b29ea4324e4cedec036b871cc7eabbd1a1feff93d7
-      - paragraph: bm25 5
-    - listitem:
       - paragraph: "q4-budget.xlsx · Sheet: Q4_Budget (rows 1-2)"
-      - paragraph: b06ceaa56abbd1b014f00e26bc991f81034b1f7593ac1756d81217906e0655cb
+      - paragraph: e63e077e512426cc17c1d8d768425b8c6a3cffef8843144ff15c17cb7844b28f
       - paragraph: bm25 1
   - heading "Receipt anchor" [level=2]
-  - paragraph: "0xad22dc734b30e9e884469a2af6810c34ddddb15e23fb00664c275cbf0b8239b9"
+  - paragraph: "0xd5a931f697854c79ecd6325fa266d4c9fb6d30e54ec9de2bf4c422a6c1d056c0"
   - paragraph: Verified
   - paragraph: simulated local anchor, not broadcast to a chain
   - heading "Inference source" [level=2]

@@ -1,15 +1,15 @@
 /**
- * Chutes E2EE 报文：ML-KEM-768 + HKDF-SHA256 + gzip + ChaCha20-Poly1305。
+ * Chutes E2EE envelope: ML-KEM-768 + HKDF-SHA256 + gzip + ChaCha20-Poly1305.
  *
- * 与官方 chutes-e2ee-transport 的 crypto.py 对齐：
- *   salt = mlkem_ct 前 16 字节
+ * Aligned with the official chutes-e2ee-transport crypto.py:
+ *   salt = first 16 bytes of mlkem_ct
  *   info = "e2e-req-v1" / "e2e-resp-v1"
  *   blob = mlkem_ct(1088) + nonce(12) + ciphertext + tag(16)
- *   请求 JSON 里带上 e2e_response_pk，实例才能把回答封回来。
+ *   The request JSON carries e2e_response_pk so the instance can seal the answer.
  *
- * 本文件只做加解密。它不发现实例，也不接受一把没有证明的公钥。
- * 盲路由和 8641 的 Chutes 转发路径不要引用这里。用户明文只在浏览器里解开。
- * v1 固定整包，stream 必须为 false。流式分块用的是另一套 info，这里不实现。
+ * This file only encrypts and decrypts. It does not discover instances and it does not accept an unproven public key.
+ * The blind router and the port 8641 forward path must not import it. User plaintext is opened only in the browser.
+ * v1 is a whole payload and stream must be false. Streaming uses a different info label and is not implemented here.
  */
 import { chacha20poly1305 } from "@noble/ciphers/chacha.js";
 import { ml_kem768 } from "@noble/post-quantum/ml-kem.js";
@@ -54,7 +54,7 @@ async function deriveKey(sharedSecret, mlkemCt, info) {
 }
 
 function chachaEncrypt(keyBytes, nonce, plaintext) {
-  // 附加数据为空，对应官方客户端的 aad=None。浏览器和 Node 用同一实现。
+  // Additional data is empty, matching aad=None in the official client. The browser and Node use this same implementation.
   return chacha20poly1305(keyBytes, nonce).encrypt(plaintext);
 }
 

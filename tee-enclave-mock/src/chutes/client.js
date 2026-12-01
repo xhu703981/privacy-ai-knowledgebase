@@ -1,6 +1,6 @@
 /**
- * 访问 Chutes 的目录、实例和证据。
- * 日志只记状态码。不记 Authorization，不记用户明文。
+ * Reads the Chutes catalog, instances, and evidence.
+ * Logs record status codes only. They do not record Authorization or user plaintext.
  */
 import { loadChutesKey } from "./key.js";
 
@@ -113,7 +113,7 @@ export async function forwardInvoke({ chuteId, instanceId, nonce, ciphertext }) 
   }
   const bytes = Buffer.from(await response.arrayBuffer());
   if (!response.ok) {
-    console.error(`[TEE][CHUTES] invoke HTTP ${response.status} bytes=${bytes.length} 未记录响应正文`);
+    console.error(`[TEE][CHUTES] invoke HTTP ${response.status} bytes=${bytes.length} response body not logged`);
     return { ok: false, status: 502, reason: "chutes_invoke_failed" };
   }
   if (bytes.length === 0 || bytes.length > 2_000_000) {

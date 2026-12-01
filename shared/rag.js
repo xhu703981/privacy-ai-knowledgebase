@@ -1,6 +1,6 @@
 /**
- * 浏览器本地检索。只在页面内存里切块、打分。
- * 命中的片段会放进加密载荷；未命中的段落不会离开浏览器，盲路由也看不到。
+ * Browser-local retrieval. Chunking and scoring stay in page memory.
+ * Matched passages go into the encrypted payload. Unmatched paragraphs never leave the browser, so the blind router cannot see them.
  */
 
 function tokens(input) {
@@ -12,7 +12,7 @@ function tokens(input) {
   return found;
 }
 
-/** 以空行分段。一段就是一个可检索片段。 */
+/** Split on blank lines. One paragraph is one retrievable passage. */
 export function chunkText(text, source) {
   return String(text)
     .replace(/\r\n/g, "\n")
@@ -26,7 +26,7 @@ export function chunkText(text, source) {
     }));
 }
 
-/** 汉字二元组重叠率。topK 默认 1，避免把整份文件都塞进提示词。 */
+/** Overlap of English words and CJK bigrams. topK defaults to 1 so a whole file is not packed into the prompt. */
 export function retrieve(query, chunks, topK = 1) {
   const queryTokens = tokens(query);
   if (queryTokens.size === 0) return [];

@@ -1,6 +1,6 @@
 /**
- * 按 TEE_KEY_SEED（默认与 .env.example 相同）派生公钥，并写成前端钉扎文件。
- * 只写公钥和测量值，不写私钥。
+ * Derive public keys from TEE_KEY_SEED (the same default as .env.example) and write the frontend pin files.
+ * Writes public keys and measurements only. Does not write a private key.
  *
  *   node scripts/derive-trust.mjs
  */
@@ -14,7 +14,7 @@ const seed = process.env.TEE_KEY_SEED || DEFAULT_SEED;
 const material = deriveMaterial(seed);
 const pin = {
   seedId: material.seedId,
-  note: "只含公钥与测量值。浏览器用它校验飞地证明。改 TEE_KEY_SEED 后必须重新生成本文件并重建前端。",
+  note: "Public keys and measurements only. The browser uses this file to verify enclave attestation. After changing TEE_KEY_SEED, regenerate this file and rebuild the frontend.",
   encryptionAlgorithm: "X25519-HKDF-SHA256-AES-256-GCM",
   encryptionPublicKey: material.encryptionPublicKey,
   verifyingKey: material.verifyingKey,

@@ -1,11 +1,11 @@
 /**
  * tee-enclave-mock
  *
- * 这个进程扮演“上游机密推理节点”。演示里它是普通 Node 进程；
- * 结构按真实 TEE 来摆：私钥只在这里出现，证明从这里签发，密文在这里解开。
+ * This process is the upstream confidential inference node. In the demo it is an ordinary Node process.
+ * The layout matches a real TEE: the private key appears only here, attestation is signed here, and ciphertext is opened here.
  *
- * 盲路由没有这些密钥。客户走读时可以对比 blind-router/src/index.js：
- * 那边禁止 TEE_KEY_SEED，也没有 import 本文件。
+ * The blind router does not have these keys. Compare blind-router/src/index.js:
+ * that process refuses TEE_KEY_SEED and does not import this file.
  */
 import express from "express";
 import fs from "node:fs";
@@ -47,14 +47,14 @@ if (pinPath && fs.existsSync(pinPath)) {
     pin.hardwareFingerprint === keys.hardwareFingerprint;
   if (!same) {
     console.warn(
-      "[TEE][PIN-MISMATCH] 当前 TEE_KEY_SEED 派生的公钥与 trust/pinned-public.json 不一致。浏览器会失败关闭。请运行 node scripts/derive-trust.mjs 后重新构建前端。",
+      "[TEE][PIN-MISMATCH] The public key derived from TEE_KEY_SEED does not match trust/pinned-public.json. The browser will fail closed. Run node scripts/derive-trust.mjs and rebuild the frontend.",
     );
   } else {
-    console.log("[TEE] 公钥与仓库内钉扎信任根一致。");
+    console.log("[TEE] Public key matches the pinned trust root in this repository.");
   }
 }
 
-// 启动自检：临时密钥加密一个探测包，再用飞地私钥解开。日志不写探测明文。
+// Boot check: seal a probe with an ephemeral key and open it with the enclave private key. The probe plaintext is not logged.
 const probe = await generateEphemeral();
 const probeSeal = await seal({
   myPrivateKey: probe.privateKey,
@@ -72,21 +72,21 @@ const probeOpen = await openSeal({
   infoLabel: REQUEST_INFO,
 });
 if (probeOpen.probe !== "boot") {
-  console.error("[TEE] 启动自检失败：混合加密往返没有还原探测包。");
+  console.error("[TEE] Boot check failed: the hybrid encryption round trip did not restore the probe.");
   process.exit(1);
 }
-console.log("[TEE] 启动自检通过：X25519 + HKDF-SHA256 + AES-256-GCM 往返成功。探测明文未写入日志。");
+console.log("[TEE] Boot check passed: X25519 + HKDF-SHA256 + AES-256-GCM round trip succeeded. Probe plaintext was not logged.");
 const bootChannel = resolveChannel();
 if (bootChannel.channel === "chutes") {
-  console.log("[TEE][CHUTES] 当前是 Chutes 通道。演示飞地公钥不用于加密，/v1/inference 拒绝解密。");
-  console.log(`[TEE][CHUTES] model=${bootChannel.model} keyConfigured=${chutesKeyConfigured()} 密钥内容不写日志`);
+  console.log("[TEE][CHUTES] Chutes channel is on. The demo enclave public key is not used for encryption, and /v1/inference refuses to decrypt.");
+  console.log(`[TEE][CHUTES] model=${bootChannel.model} keyConfigured=${chutesKeyConfigured()} key material is not logged`);
 } else {
-  console.log(`[TEE] 加密公钥 ${keys.encryptionPublicKey}`);
-  console.log(`[TEE] 硬件指纹 ${keys.hardwareFingerprint}`);
+  console.log(`[TEE] Encryption public key ${keys.encryptionPublicKey}`);
+  console.log(`[TEE] Hardware fingerprint ${keys.hardwareFingerprint}`);
 }
 const bootMode = resolveInferenceMode();
 console.log(
-  `[TEE] MOCK_MODE=${process.env.MOCK_MODE ?? "(unset)"} channel=${bootChannel.channel} 推理=${bootChannel.channel === "chutes" ? "chutes" : bootMode.kind} provider=${bootChannel.provider}`,
+  `[TEE] MOCK_MODE=${process.env.MOCK_MODE ?? "(unset)"} channel=${bootChannel.channel} inference=${bootChannel.channel === "chutes" ? "chutes" : bootMode.kind} provider=${bootChannel.provider}`,
 );
 
 let remoteAttestationPromise;
@@ -115,7 +115,7 @@ async function buildAttestation() {
     issuedAt: issuedAt.toISOString(),
     expiresAt: expiresAt.toISOString(),
     reportId: crypto.randomUUID(),
-    // 加密通道继续用钉扎的 mock-v1。远程证明只是附加状态，失败不影响绿盾。
+    // The encryption channel stays on the pinned mock-v1. Remote attestation is extra status and does not turn the shield off.
     quote: {
       format: "mock-v1",
       body: "REPLACE_WITH_DCAP_OR_PHALA_QUOTE",
@@ -195,7 +195,7 @@ app.get("/v1/attestation", async (_req, res) => {
   if (isChutesProvider()) {
     res.status(409).json({
       error: "chutes_channel",
-      message: "Chutes 模式不提供演示飞地公钥",
+      message: "Chutes mode does not publish the demo enclave public key.",
     });
     return;
   }
@@ -207,7 +207,7 @@ app.get("/v1/adapter", (_req, res) => {
     active: isChutesProvider() ? resolveChannel() : resolveInferenceMode(),
     mockMode: process.env.MOCK_MODE ?? null,
     implemented: ["mock", "openai-compatible", "phala-redpill", "near-ai", "chutes"],
-    note: "MOCK_MODE=true 强制演示存根，但不覆盖 TEE_PROVIDER=chutes。Chutes 证明失败不会退回演示公钥。其他真实适配器缺配置或调用失败时回退存根，并在回执里标明 calledUpstream=false。",
+    note: "MOCK_MODE=true forces the demo stub and does not override TEE_PROVIDER=chutes. A failed Chutes attestation does not fall back to the demo public key. Other real adapters fall back to the stub when configuration is missing or the call fails, and the receipt sets calledUpstream=false.",
   });
 });
 
@@ -231,13 +231,13 @@ app.post("/v1/chutes/invoke", async (req, res) => {
 
 app.post("/v1/inference", async (req, res) => {
   if (isChutesProvider()) {
-    console.error("[TEE][CHUTES] 拒绝 /v1/inference。本进程不解密用户请求。");
-    res.status(409).json({ error: "chutes_channel", message: "Chutes 模式不在本进程解密用户请求" });
+    console.error("[TEE][CHUTES] Refusing /v1/inference. This process does not decrypt the user request.");
+    res.status(409).json({ error: "chutes_channel", message: "Chutes mode does not decrypt the user request in this process." });
     return;
   }
   const body = req.body || {};
   if (body.stream !== false) {
-    res.status(400).json({ error: "stream_must_be_false", message: "v1 只接受整包请求，stream 必须为 false" });
+    res.status(400).json({ error: "stream_must_be_false", message: "v1 accepts a whole payload only. stream must be false." });
     return;
   }
   if (typeof body.messages !== "string" || typeof body.ephemeralPublicKey !== "string" || typeof body.nonce !== "string") {
@@ -248,7 +248,7 @@ app.post("/v1/inference", async (req, res) => {
   const ephemeralRaw = b64ToBytes(body.ephemeralPublicKey);
   let inner;
   try {
-    // 只有飞地私钥能解开浏览器用飞地公钥加密的 messages。
+    // Only the enclave private key can open messages sealed to the enclave public key.
     inner = await openSeal({
       myPrivateKey: xPriv,
       theirPublicRaw: ephemeralRaw,
@@ -258,7 +258,7 @@ app.post("/v1/inference", async (req, res) => {
       infoLabel: REQUEST_INFO,
     });
   } catch {
-    console.error("[TEE] 密文解密失败。不记录密文，也不记录尝试内容。");
+    console.error("[TEE] Ciphertext decryption failed. The ciphertext and the attempt were not logged.");
     res.status(400).json({ error: "decrypt_failed" });
     return;
   }
@@ -272,8 +272,8 @@ app.post("/v1/inference", async (req, res) => {
     const content = typeof message.content === "string" ? message.content : "";
     return sum + content.length;
   }, 0);
-  // 零留存：这一行故意只有长度，没有问题、没有文档片段。
-  console.log(`[TEE][DECRYPTED-INSIDE-ENCLAVE] 解密成功。明文留在进程内存，日志只记长度 chars=${plainChars}`);
+  // Zero retention: this line records length only. No question and no passage.
+  console.log(`[TEE][DECRYPTED-INSIDE-ENCLAVE] Decrypted inside the enclave. Plaintext stays in process memory. Log records length only chars=${plainChars}`);
 
   let completion;
   try {
@@ -282,9 +282,9 @@ app.post("/v1/inference", async (req, res) => {
       model: inner.model || body.model,
     });
   } catch (error) {
-    console.error(`[TEE][ADAPTER] 推理异常，回退演示存根 code=${error.code || "inference_failed"}`);
+    console.error(`[TEE][ADAPTER] Inference failed. Falling back to the demo stub code=${error.code || "inference_failed"}`);
     completion = {
-      content: "已在加密通道内收到请求。当前没有可引用的内容。",
+      content: "The encrypted channel received the request. There is nothing to quote.",
       model: "local-stub",
       provider: "local-stub",
       stub: true,
@@ -302,7 +302,7 @@ app.post("/v1/inference", async (req, res) => {
     calledUpstream: completion.calledUpstream === true,
     inferenceMode: completion.inferenceMode || "stub",
   };
-  // 用浏览器临时公钥把回答封上。路由拿回去也解不开，因为临时私钥在浏览器里。
+  // Seal the answer to the browser ephemeral public key. The router cannot open it because the ephemeral private key stays in the browser.
   const sealed = await seal({
     myPrivateKey: xPriv,
     theirPublicRaw: ephemeralRaw,
@@ -328,7 +328,7 @@ app.post("/v1/inference", async (req, res) => {
   });
 
   console.log(
-    `[TEE][ZERO-RETENTION] 回答已重新加密并签发回执 ${receipt.body.receiptId}。明文回答不落盘、不写日志。`,
+    `[TEE][ZERO-RETENTION] Answer re-encrypted and receipt ${receipt.body.receiptId} signed. The plaintext answer is not written to disk or to the log.`,
   );
 
   res.json({
@@ -345,5 +345,5 @@ app.post("/v1/inference", async (req, res) => {
 });
 
 app.listen(PORT, "0.0.0.0", () => {
-  console.log(`[TEE] 机密推理节点监听 0.0.0.0:${PORT}`);
+  console.log(`[TEE] Confidential inference node listening on 0.0.0.0:${PORT}`);
 });

@@ -1,6 +1,6 @@
 {
   "feature": "e2ee-chat",
-  "question": "验证密文通道的口令是青岚-7741吗？",
+  "question": "Is the ciphertext-channel reference code CANARY-TRAVEL-7741?",
   "receiptState": "verified",
   "messagesIsString": true,
   "stream": false,

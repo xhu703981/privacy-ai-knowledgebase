@@ -1,7 +1,7 @@
 /**
- * 远程证明只作为附加状态。
- * 加密公钥和 quote.format 仍是钉扎的 mock-v1，这样绿盾不会因为供应商接口波动而熄灭。
- * 取不到、没配置，都明确标成回退，不把演示证明说成 Phala 或 NEAR 的真实调用。
+ * Remote attestation is extra status only.
+ * The encryption public key and quote.format stay on the pinned mock-v1 so the green shield does not drop when a vendor endpoint flaps.
+ * A missing configuration or a failed fetch is labeled as a fallback. The demo attestation is not described as a real Phala or NEAR call.
  */
 import crypto from "node:crypto";
 import { mockModeEnabled } from "./mode.js";

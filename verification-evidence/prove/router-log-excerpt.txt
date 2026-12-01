@@ -1,15 +1,15 @@
-======== 盲路由演示日志 / BLIND COURIER ========
-[BLIND-ROUTER][CIPHERTEXT-ONLY] 我收到的 messages 是 Base64 密文。我没有私钥，不能也不打算解密。
+======== BLIND ROUTER ========
+[BLIND-ROUTER][CIPHERTEXT-ONLY] messages is Base64 ciphertext. This process has no private key and will not decrypt it.
 [BLIND-ROUTER][CIPHERTEXT-ONLY] tenant=demo-enterprise requestId=41cb7303-68f4-4c1e-ae90-e78313d9dfb1 model=deepseek-chat bytes=784 sha256=d7ec8c162bbca5f1877081d508003370a16319ddd51c366615b7a5ce9a7b9f8e head=Q3QiFY/yNN/evAn7tY8uu4xxRqk22dlw8v86Gpml7LGYZ14W…
-[BLIND-ROUTER][CIPHERTEXT-ONLY] 若上一行 head 能被读成中文问题或文档原文，则本演示失败。
-[BLIND-ROUTER][CIPHERTEXT-ONLY] 已原样回传飞地响应 bytes=1547 累计请求=2。响应体未解密。
-======== 盲路由演示日志 / BLIND COURIER ========
-[BLIND-ROUTER][CIPHERTEXT-ONLY] 我收到的 messages 是 Base64 密文。我没有私钥，不能也不打算解密。
+[BLIND-ROUTER][CIPHERTEXT-ONLY] If the head above can be read as a question or a document, this demo has failed.
+[BLIND-ROUTER][CIPHERTEXT-ONLY] Returned the enclave response unchanged bytes=1547 requests=2. The body was not decrypted.
+======== BLIND ROUTER ========
+[BLIND-ROUTER][CIPHERTEXT-ONLY] messages is Base64 ciphertext. This process has no private key and will not decrypt it.
 [BLIND-ROUTER][CIPHERTEXT-ONLY] tenant=demo-enterprise requestId=c654a17e-4a7c-43eb-b6cd-ec65f08b6bdd model=deepseek-chat bytes=784 sha256=df1843a95c8870d6059e30acb7814a1b90da576e78d26497c11d20aa9cb1ee84 head=19USe9TW3yTGdYO/Y+Hxb6VnjeQ9qOzP/wwhYzEw0azNBCB9…
-[BLIND-ROUTER][CIPHERTEXT-ONLY] 若上一行 head 能被读成中文问题或文档原文，则本演示失败。
-[BLIND-ROUTER][CIPHERTEXT-ONLY] 已原样回传飞地响应 bytes=1547 累计请求=3。响应体未解密。
-======== 盲路由演示日志 / BLIND COURIER ========
-[BLIND-ROUTER][CIPHERTEXT-ONLY] 我收到的 messages 是 Base64 密文。我没有私钥，不能也不打算解密。
+[BLIND-ROUTER][CIPHERTEXT-ONLY] If the head above can be read as a question or a document, this demo has failed.
+[BLIND-ROUTER][CIPHERTEXT-ONLY] Returned the enclave response unchanged bytes=1547 requests=3. The body was not decrypted.
+======== BLIND ROUTER ========
+[BLIND-ROUTER][CIPHERTEXT-ONLY] messages is Base64 ciphertext. This process has no private key and will not decrypt it.
 [BLIND-ROUTER][CIPHERTEXT-ONLY] tenant=demo-enterprise requestId=prove-http model=deepseek-chat bytes=396 sha256=51107e26bd18bb751ad8b752a873b896e70ae1756b641204baf6cccb12026fb3 head=7Q0tz+aRhgIl4zONUbpjqkw+fG36qCiW29bgA6m7hAoJcBS/…
-[BLIND-ROUTER][CIPHERTEXT-ONLY] 若上一行 head 能被读成中文问题或文档原文，则本演示失败。
-[BLIND-ROUTER][CIPHERTEXT-ONLY] 已原样回传飞地响应 bytes=1329 累计请求=4。响应体未解密。
+[BLIND-ROUTER][CIPHERTEXT-ONLY] If the head above can be read as a question or a document, this demo has failed.
+[BLIND-ROUTER][CIPHERTEXT-ONLY] Returned the enclave response unchanged bytes=1329 requests=4. The body was not decrypted.

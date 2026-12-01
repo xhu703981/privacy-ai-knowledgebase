@@ -1,14 +1,14 @@
 /**
- * 盲路由 / blind courier
+ * Blind router.
  *
- * 硬红线：这个进程不持有飞地私钥，也不持有模型 API Key。
- * 它做三件事：
- *   1. 认出是哪家企业客户（API Key → 租户）；
- *   2. 记下请求次数和密文字节，供计费；
- *   3. 把密文原样交给上游飞地，再把飞地的响应原样交回。
+ * This process holds no enclave private key and no model API key.
+ * It does three things:
+ *   1. Map the API key to a tenant.
+ *   2. Count requests and ciphertext bytes for billing.
+ *   3. Forward ciphertext to the upstream enclave and return the response unchanged.
  *
- * messages 在这里必须是 Base64 字符串。它是 AES-GCM 密文，不是聊天记录。
- * 下面的演示日志会把这段密文的头部打出来。能读成中文问题，就说明实现错了。
+ * messages must be a Base64 string. It is AES-GCM ciphertext, not a chat transcript.
+ * The demo log prints the head of that ciphertext. If the head reads as a question, the build is wrong.
  */
 import express from "express";
 import crypto from "node:crypto";
@@ -31,7 +31,7 @@ const forbiddenPresent = forbiddenNames.filter((name) => String(process.env[name
 const leakedKey = Object.entries(process.env).find(([, value]) => typeof value === "string" && value.includes("cpk_"));
 if (forbiddenPresent.length > 0 || leakedKey) {
   console.error(
-    "[BLIND-ROUTER][REFUSE] 环境里出现了飞地私钥、模型密钥或 Chutes 密钥。盲路由拒绝持有这些材料，进程退出。",
+    "[BLIND-ROUTER][REFUSE] The environment contains an enclave private key, a model key, or a Chutes key. The blind router will not hold that material. Exiting.",
   );
   process.exit(1);
 }
@@ -48,9 +48,9 @@ const TENANT = {
 };
 
 console.log("[BLIND-ROUTER] Startup check passed: this process has no enclave private key and no model API key.");
-console.log(`[BLIND-ROUTER] 上游飞地 ${TEE_UPSTREAM} 。本服务不会改密文，也没有解密步骤。`);
+console.log(`[BLIND-ROUTER] Upstream enclave ${TEE_UPSTREAM}. This service does not modify ciphertext and has no decrypt step.`);
 console.log(
-  `[BLIND-ROUTER] 锚定模式 ${anchorModeLabel()}。账本只记录回执摘要。未配置链上私钥时交易哈希是本地模拟，不是广播上链。`,
+  `[BLIND-ROUTER] Anchor mode ${anchorModeLabel()}. The ledger stores receipt digests only. Without a chain key the transaction hash is simulated and is not broadcast.`,
 );
 
 function hashesEqual(left, right) {
@@ -124,7 +124,7 @@ app.use((req, res, next) => {
   next();
 });
 
-// 保留原始字节，转发给飞地时连空格和键序都不改。
+// Keep the raw bytes. Forwarding must not change whitespace or key order.
 app.use(
   express.json({
     limit: "4mb",
@@ -137,8 +137,8 @@ app.use(
 function requireTenant(req, res) {
   const presented = readBearer(req);
   if (!presented || !hashesEqual(presented, TENANT.apiKey)) {
-    console.log("[BLIND-ROUTER] 拒绝了一次租户校验失败的请求。不记录密钥，也不记录 body。");
-    res.status(401).json({ error: "unauthorized", message: "企业 API Key 无效" });
+    console.log("[BLIND-ROUTER] Rejected a request that failed tenant authentication. The key and the body were not logged.");
+    res.status(401).json({ error: "unauthorized", message: "The enterprise API key is not valid." });
     return null;
   }
   return TENANT;
@@ -202,7 +202,7 @@ async function forwardChutes(req, res, tenant, body) {
   const allowed = new Set(["stream", "provider", "chuteId", "instanceId", "ciphertext", "e2ePath"]);
   const unexpected = Object.keys(body).filter((key) => !allowed.has(key));
   if (unexpected.length > 0 || body.stream !== false || body.provider !== "chutes" || body.e2ePath !== "/v1/chat/completions") {
-    res.status(400).json({ error: "unexpected_field", message: "Chutes 报文只接受已加密字段" });
+    res.status(400).json({ error: "unexpected_field", message: "A Chutes request accepts encrypted fields only." });
     return;
   }
   if (!idOk(body.chuteId) || !idOk(body.instanceId)) {
@@ -244,7 +244,7 @@ async function forwardChutes(req, res, tenant, body) {
       body: req.rawBody,
     });
   } catch (error) {
-    console.error(`[BLIND-ROUTER] 上游飞地不可达：${error.message}`);
+    console.error(`[BLIND-ROUTER] Upstream enclave is unreachable: ${error.message}`);
     res.status(502).json({ error: "upstream_unreachable" });
     return;
   }
@@ -252,7 +252,7 @@ async function forwardChutes(req, res, tenant, body) {
   const responseBytes = Buffer.from(await upstream.arrayBuffer());
   const usage = recordForward(ciphertext.length, responseBytes.length);
   console.log(
-    `[BLIND-ROUTER][CIPHERTEXT-ONLY] 已原样回传 Chutes 响应 bytes=${responseBytes.length} 累计请求=${usage.requests}。响应体未解密。`,
+    `[BLIND-ROUTER][CIPHERTEXT-ONLY] Returned the Chutes response unchanged bytes=${responseBytes.length} requests=${usage.requests}. The body was not decrypted.`,
   );
 
   let anchor = null;
@@ -276,7 +276,7 @@ async function forwardChutes(req, res, tenant, body) {
         });
       }
     } catch {
-      console.error("[BLIND-ROUTER][ANCHOR] 锚定跳过。未记录响应正文。");
+      console.error("[BLIND-ROUTER][ANCHOR] Anchor skipped. The response body was not logged.");
     }
   }
 
@@ -302,48 +302,48 @@ app.post("/v1/chat/completions", async (req, res) => {
     await forwardChutes(req, res, tenant, body);
     return;
   }
-  // v1 没有流。缺省也不放行，避免客户端悄悄改回 OpenAI 的默认流式。
+  // v1 has no streaming. A missing stream flag is also rejected so a client cannot fall back to streamed OpenAI defaults.
   if (body.stream !== false) {
     res.status(400).json({
       error: "stream_must_be_false",
-      message: "v1 只接受 stream:false 的整包密文请求",
+      message: "v1 accepts only a whole-payload ciphertext request with stream:false",
     });
     return;
   }
   const allowedFields = new Set(["stream", "model", "ephemeralPublicKey", "nonce", "messages"]);
   const unexpected = Object.keys(body).filter((key) => !allowedFields.has(key));
   if (unexpected.length > 0) {
-    console.error(`[BLIND-ROUTER][REJECT] 出现协议外字段 ${unexpected.join(",")}，拒绝转发，避免正文混进明文栏。`);
+    console.error(`[BLIND-ROUTER][REJECT] Unexpected fields ${unexpected.join(",")}. Not forwarded, so plaintext cannot ride in an extra field.`);
     res.status(400).json({
       error: "unexpected_field",
-      message: "只接受 stream、model、ephemeralPublicKey、nonce、messages",
+      message: "Accepted fields are stream, model, ephemeralPublicKey, nonce, and messages.",
     });
     return;
   }
   if (body.model != null && (typeof body.model !== "string" || body.model.length > 80 || /[\u4e00-\u9fff]/.test(body.model))) {
     res.status(400).json({
       error: "bad_model",
-      message: "model 只作为计费标签，不能携带问题或文档",
+      message: "model is a billing label and cannot carry a question or a document.",
     });
     return;
   }
   if (Array.isArray(body.messages)) {
-    console.error("[BLIND-ROUTER][REJECT] messages 是数组。这是明文聊天结构，拒绝转发。");
+    console.error("[BLIND-ROUTER][REJECT] messages is an array. That is a plaintext chat structure. Not forwarded.");
     res.status(400).json({
       error: "plaintext_rejected",
-      message: "messages 必须是密文字符串，不能是明文消息数组",
+      message: "messages must be a ciphertext string, not a plaintext message array.",
     });
     return;
   }
   if (typeof body.messages !== "string" || !/^[A-Za-z0-9+/=\s]+$/.test(body.messages) || body.messages.length < 32) {
     res.status(400).json({
       error: "ciphertext_required",
-      message: "messages 必须是 Base64 密文",
+      message: "messages must be Base64 ciphertext.",
     });
     return;
   }
   if (typeof body.ephemeralPublicKey !== "string" || typeof body.nonce !== "string") {
-    res.status(400).json({ error: "missing_ephemeral_key", message: "缺少临时公钥或 nonce" });
+    res.status(400).json({ error: "missing_ephemeral_key", message: "The ephemeral public key or nonce is missing." });
     return;
   }
   const serialized = JSON.stringify(body);
@@ -357,7 +357,7 @@ app.post("/v1/chat/completions", async (req, res) => {
   const ciphertextSha = crypto.createHash("sha256").update(body.messages).digest("hex");
   const head = body.messages.slice(0, 48);
 
-  // ===== 演示日志：给客户在终端里直接看。这里只有密文。 =====
+  // Demo log for the terminal. Ciphertext only.
   console.log("======== BLIND ROUTER ========");
   console.log("[BLIND-ROUTER][CIPHERTEXT-ONLY] messages is Base64 ciphertext. This process has no private key and will not decrypt it.");
   console.log(
@@ -375,11 +375,11 @@ app.post("/v1/chat/completions", async (req, res) => {
         "X-Tenant-Id": tenant.id,
         "X-Request-Id": requestId,
       },
-      // rawBody 是客户端原始字节，不是重新序列化的对象。
+      // rawBody is the client bytes, not a re-serialized object.
       body: req.rawBody,
     });
   } catch (error) {
-    console.error(`[BLIND-ROUTER] 上游飞地不可达：${error.message}`);
+    console.error(`[BLIND-ROUTER] Upstream enclave is unreachable: ${error.message}`);
     res.status(502).json({ error: "upstream_unreachable" });
     return;
   }
@@ -387,7 +387,7 @@ app.post("/v1/chat/completions", async (req, res) => {
   const responseBytes = Buffer.from(await upstream.arrayBuffer());
   const usage = recordForward(body.messages.length, responseBytes.length);
   console.log(
-    `[BLIND-ROUTER][CIPHERTEXT-ONLY] 已原样回传飞地响应 bytes=${responseBytes.length} 累计请求=${usage.requests}。响应体未解密。`,
+    `[BLIND-ROUTER][CIPHERTEXT-ONLY] Returned the enclave response unchanged bytes=${responseBytes.length} requests=${usage.requests}. The body was not decrypted.`,
   );
 
   let anchor = null;
@@ -398,7 +398,7 @@ app.post("/v1/chat/completions", async (req, res) => {
         anchor = await anchorReceipt(parsed.receipt);
       }
     } catch {
-      console.error("[BLIND-ROUTER][ANCHOR] 锚定跳过。未记录响应正文。");
+      console.error("[BLIND-ROUTER][ANCHOR] Anchor skipped. The response body was not logged.");
     }
   }
 
@@ -416,5 +416,5 @@ app.post("/v1/chat/completions", async (req, res) => {
 });
 
 app.listen(PORT, "0.0.0.0", () => {
-  console.log(`[BLIND-ROUTER] 监听 0.0.0.0:${PORT} 租户=${TENANT.id} 用量文件=${USAGE_FILE}`);
+  console.log(`[BLIND-ROUTER] Listening on 0.0.0.0:${PORT} tenant=${TENANT.id} usage=${USAGE_FILE}`);
 });

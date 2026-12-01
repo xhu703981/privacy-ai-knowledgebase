@@ -52,7 +52,7 @@ try {
   process.env.LLM_API_KEY = "sk-test-not-real";
   process.env.LLM_BASE_URL = "http://127.0.0.1:1/v1";
   const forcedStub = await complete({
-    messages: [{ role: "user", content: "你好" }],
+    messages: [{ role: "user", content: "Hello" }],
     model: "deepseek-chat",
   });
   if (forcedStub.calledUpstream !== false || forcedStub.attempted) {
@@ -65,13 +65,13 @@ try {
   delete process.env.PHALA_BASE_URL;
   delete process.env.LLM_API_KEY;
   const phala = await complete({
-    messages: [{ role: "user", content: "制度里怎么写？" }],
+    messages: [{ role: "user", content: "What does the policy say?" }],
     model: "deepseek-chat",
   });
   if (phala.calledUpstream !== false || phala.stub !== true || phala.attempted !== "phala-redpill") {
     fail(`Phala without credentials did not fall back honestly: ${phala.attempted}`);
   }
-  if (/PHALA|NOT_WIRED|本地存根/.test(phala.content)) {
+  if (/PHALA|NOT_WIRED|local stub/i.test(phala.content)) {
     fail("Phala fallback answer contains an engineering banner");
   }
 
@@ -79,7 +79,7 @@ try {
   delete process.env.NEAR_AI_API_KEY;
   delete process.env.NEAR_AI_BASE_URL;
   const near = await complete({
-    messages: [{ role: "user", content: "制度里怎么写？" }],
+    messages: [{ role: "user", content: "What does the policy say?" }],
     model: "deepseek-chat",
   });
   if (near.calledUpstream !== false || near.stub !== true || near.attempted !== "near-ai") {
@@ -197,7 +197,7 @@ try {
   const mark = await page.getByTestId("receipt-mark").innerText();
   const markState = await page.getByTestId("receipt-mark").getAttribute("data-state");
   if (!answer.includes(canary)) fail(`answer missing restored canary: ${answer.slice(0, 180)}`);
-  if (answer.includes("local stub") || answer.includes("番茄牛腩")) fail("answer includes an engineering banner");
+  if (answer.includes("local stub") || answer.includes("cafeteria stew")) fail("answer includes an engineering banner");
   if (!question.includes("finance reference")) fail("scenario card did not send the finance question");
   if (markState !== "verified" || mark.trim() !== "[Verified E2EE]") fail(`receipt mark ${markState} ${mark}`);
 

@@ -1,27 +1,27 @@
 - main:
-  - paragraph: 员工工作台
-  - heading "把问题交给飞地，不交给路由" [level=2]
-  - text: 计费模型标签
-  - combobox "计费模型标签":
+  - paragraph: Employee workbench
+  - heading "Send the question to the enclave, not to the router" [level=2]
+  - text: Billing model label
+  - combobox "Billing model label":
     - option "deepseek-chat" [selected]
     - option "qwen-plus"
     - option "local-stub"
-  - region "对话":
+  - region "Conversation":
     - article:
-      - paragraph: 你 · 本地明文，尚未离开浏览器时的样子
-      - paragraph: 验证密文通道的口令是青岚-7741吗？
-      - paragraph: 这次没有命中本地片段，密文里只有问题。
+      - paragraph: You · local plaintext, as it looks before it leaves the browser
+      - paragraph: Is the ciphertext-channel reference code CANARY-TRAVEL-7741?
+      - paragraph: No local passage matched this time. The ciphertext contains only the question.
     - article:
-      - paragraph: 飞地回答 · 本地存根 · local-stub
-      - paragraph: 【本地存根推理 · 未调用外部大模型】 原因：TEE_PROVIDER=mock（默认演示） 以下文字只存在于飞地解密之后的内存里。盲路由的请求日志不应出现它们。 —— 用户问题 —— 验证密文通道的口令是青岚-7741吗？ —— 进入飞地的上下文（含浏览器检索片段）—— 你是企业机密助手。只能依据下面由浏览器本地检索出的私有片段回答。这些片段会和问题一起加密后才离开浏览器。 （本次没有检索到私有片段） 存根结论：混合加密链路已打通。若要改为真实模型，设置 TEE_PROVIDER=openai-compatible，并填写 LLM_BASE_URL、LLM_API_KEY、LLM_MODEL。v1 仍然是 stream:false。
-      - paragraph: 零留存回执已验证
+      - paragraph: Enclave answer · local stub · local-stub
+      - paragraph: Local stub inference. No external model was called. Reason: TEE_PROVIDER=mock (default demo). The text below exists only in memory after the enclave decrypts it. The blind router request log must not contain it. User question: Is the ciphertext-channel reference code CANARY-TRAVEL-7741? Context that entered the enclave, including browser retrieval passages: You are the company confidential assistant. Answer only from the private passages the browser retrieved locally. Those passages leave the browser only after they are encrypted with the question. No private passage was retrieved this time. Stub result: the hybrid encryption path is up. To use a real model, set TEE_PROVIDER=openai-compatible and fill LLM_BASE_URL, LLM_API_KEY, and LLM_MODEL. v1 stays stream:false.
+      - paragraph: Zero-retention receipt verified
       - paragraph: 3256576c-4f58-4469-ab54-cda356de3444
       - paragraph: "zeroRetention: true · plaintextPersisted: false · stream: false"
       - paragraph: prompt 69792a8735bc7a1a6a4304dcaf53c3c6726f80412217b69233a4d2787b3563d1
       - paragraph: completion 6f9e65a6147b8fb1a241b618fe607dd0a6f5943d008ab1b5d5fa7ef92003eb54
-  - paragraph: 发往盲路由的请求体
+  - paragraph: Request body sent to the blind router
   - text: "{ \"stream\": false, \"model\": \"deepseek-chat\", \"ephemeralPublicKey\": \"43qiUNqxhCaFVviibfR3hBB5m2glUeIdRavTdYBv6W8=\", \"nonce\": \"YF955fM50KRNf4zN\", \"messages\": \"5N6T2uKqUsd2OvJ7ObLMdeTo+AVz/gsx9Pkz6DY78xpIdTtorNk4643gqfE/eFiqHXpp7LPSg4Pthwv2K5BAe/+XnJn00Cp19Br0tjZPw672kiPfQZQn9WnU1KcUnYp0xkhzt2CI/unO/AzTTV/+R2KdwS9qf7q0GpnDtOul+JWE6wSUbZOsDu/YqCt+6V7kOqxwcvjIVsjNUgd2l24Ap6z41wo4HzlOV1AO7XqrThAmW7CuPL7RlnDRihmDjeL6XPyxNO2ZDYO0FSiv7tZwq0A4jNOcJbO274XCXDK+xgvvGkSLhLbKQbubCcw8wOMEp4/Nbb/apa1bQ5LKgsVJ2XuqU9bxQuxvgAjnViPgebNsLx24xH0vDZsgjmkElrqQNoBlctvWWT2e3hU6II/Oat9XJfumfyt6+E7hpas7oef1wSxaGo7qRGaY0osbrs8Ygk/ZzG3KTaLY46ObT6Dae600dVc2ju7F\" }"
-  - textbox "问题":
-    - /placeholder: 输入问题。Enter 发送，Shift + Enter 换行。
-  - paragraph: "整包加密，stream: false。F12 里不应搜到你的问题原文。"
-  - button "发送" [disabled]
+  - textbox "Question":
+    - /placeholder: Type a question. Enter to send, Shift + Enter for a new line.
+  - paragraph: "Whole payload encrypted, stream: false. The question text should not appear in F12."
+  - button "Send" [disabled]

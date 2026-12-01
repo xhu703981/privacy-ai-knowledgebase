@@ -1,6 +1,6 @@
 {
   "seedId": "privacy-ai-blind-router-demo-v1",
-  "note": "只含公钥与测量值。浏览器用它校验飞地证明。改 TEE_KEY_SEED 后必须重新生成本文件并重建前端。",
+  "note": "Public keys and measurements only. The browser uses this file to verify enclave attestation. After changing TEE_KEY_SEED, regenerate this file and rebuild the frontend.",
   "encryptionAlgorithm": "X25519-HKDF-SHA256-AES-256-GCM",
   "encryptionPublicKey": "8XadeH0segf//T/42uT9/KlQ/iXQHSQ0JEF7FaJnmTE=",
   "verifyingKey": "UeAOWIneNakhDLI41Ex/nY3QLcsI7vcKO/V9mhg83XI=",

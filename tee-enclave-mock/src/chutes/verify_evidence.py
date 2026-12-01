@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""对一份 Chutes 证据跑 Intel DCAP、NVIDIA GPU 和 RSA 持有证明。
+"""Run Intel DCAP, NVIDIA GPU attestation, and the RSA possession check on one Chutes evidence bundle.
 
-缺库、缺材料、或库报错，都写成未通过。不要把“没跑”写成通过。
-这个进程不接收 Chutes API Key，也不接收用户问题。
+A missing library, missing material, or a library error is a failure. A check that did not run is not a pass.
+This process does not receive a Chutes API key and does not receive the user question.
 """
 
 from __future__ import annotations

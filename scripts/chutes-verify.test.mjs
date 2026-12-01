@@ -1,6 +1,6 @@
 /**
- * Chutes 核对与报文的单元测试。
- * 合成的通过标志只证明闸门逻辑，不代表 DCAP 或一次真实推理已经发生。
+ * Unit tests for the Chutes gate and the encrypted envelope.
+ * A synthetic pass only proves the gate logic. It is not a DCAP result and not a live inference call.
  */
 import crypto from "node:crypto";
 import fs from "node:fs";
@@ -21,7 +21,7 @@ import {
 import { buildE2eeRequest, buildE2eeResponse, decryptE2eeResponse, openE2eeRequest } from "../shared/chutes-e2ee.js";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const canary = "青岚-7741";
+const canary = "CANARY-CHUTES-7741";
 let failed = 0;
 
 function assert(condition, message) {
@@ -132,7 +132,7 @@ const opened = await openE2eeRequest(sealed.blob, keys.secretKey);
 assert(opened.messages[0].content === canary, "instance can open the request");
 assert(typeof opened.e2e_response_pk === "string" && opened.e2e_response_pk.length > 100, "response key is embedded");
 const reply = await buildE2eeResponse(opened.e2e_response_pk, {
-  choices: [{ message: { content: `代号是${canary}` } }],
+  choices: [{ message: { content: `The code is ${canary}` } }],
 });
 const plain = await decryptE2eeResponse(reply, sealed.responseSecretKey);
 assert(plain.choices[0].message.content.includes(canary), "browser decrypts the response");
@@ -262,7 +262,7 @@ resp_pk = base64.b64decode(payload["e2e_response_pk"])
 rct, rss = kem.encaps(resp_pk)
 rkey = HKDF(algorithm=hashes.SHA256(), length=32, salt=rct[:16], info=b"e2e-resp-v1").derive(rss)
 rn = os.urandom(12)
-body = gzip.compress(json.dumps({"choices":[{"message":{"content":"代号是青岚-7741"}}]}).encode())
+body = gzip.compress(json.dumps({"choices":[{"message":{"content":"The code is CANARY-CHUTES-7741"}}]}).encode())
 open(root + "/reply", "wb").write(rct + rn + ChaCha20Poly1305(rkey).encrypt(rn, body, None))
 `],
   );

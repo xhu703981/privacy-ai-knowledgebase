@@ -1,11 +1,11 @@
 /**
- * 推理适配器。
+ * Inference adapters.
  *
- * 默认演示存根不访问外网。MOCK_MODE=false 且密钥齐全时，才走 OpenAI 兼容、
- * Phala RedPill 或 NEAR AI Cloud。缺配置或上游失败都回退存根，并在结果里标明
- * calledUpstream=false，避免把回退说成真实调用。
+ * The default demo stub does not leave the machine. OpenAI-compatible, Phala RedPill, and NEAR AI Cloud
+ * run only when MOCK_MODE=false and the required keys are set. A missing configuration or a failed upstream
+ * call falls back to the stub with calledUpstream=false, so a fallback is not reported as a real call.
  *
- * 文档片段来自浏览器已经封进密文的 messages。这里不另建一份明文知识库。
+ * Passages come from the messages the browser already sealed. This process does not keep a second plaintext knowledge base.
  */
 import { resolveInferenceMode } from "../mode.js";
 
@@ -28,14 +28,12 @@ function extractSnippets(messages) {
     .filter((message) => message.role === "system")
     .map((message) => asText(message.content))
     .join("\n");
-  const english = extractMarked(system, /--- passage \d+ \|/, /^[\s\S]*?---\s*/);
-  const legacy = extractMarked(system, /【片段\d+｜/, /^[^】]*】\s*/);
-  return [...english, ...legacy];
+  return extractMarked(system, /--- passage \d+ \|/, /^[\s\S]*?---\s*/);
 }
 
 /**
- * 演示回答用业务口吻引用已经解密的片段，方便客户看见原文被还原。
- * 不写适配器名称、端口或“本地存根”字样；那些只出现在回执和核对抽屉。
+ * The demo answer quotes the decrypted passages so the reader can see the source text restored.
+ * Adapter names, ports, and the words "local stub" stay off this text. Those labels belong in the receipt and the audit drawer.
  */
 export function localStub({ messages, reason, attempted = "" }) {
   const user = [...messages].reverse().find((message) => message.role === "user");
@@ -64,7 +62,7 @@ export function localStub({ messages, reason, attempted = "" }) {
 async function openaiCompatibleCall({ baseUrl, apiKey, messages, model, provider }) {
   const root = String(baseUrl || "").replace(/\/$/, "");
   if (!root || !apiKey) {
-    const error = new Error(`${provider} 缺少 base URL 或 API Key`);
+    const error = new Error(`${provider} is missing a base URL or an API key`);
     error.code = "PROVIDER_NOT_CONFIGURED";
     throw error;
   }
@@ -83,14 +81,14 @@ async function openaiCompatibleCall({ baseUrl, apiKey, messages, model, provider
     signal: AbortSignal.timeout(20000),
   });
   if (!response.ok) {
-    const error = new Error(`上游 ${provider} 返回 HTTP ${response.status}`);
+    const error = new Error(`Upstream ${provider} returned HTTP ${response.status}`);
     error.code = "UPSTREAM_HTTP_ERROR";
     throw error;
   }
   const json = await response.json();
   const content = json.choices?.[0]?.message?.content;
   if (typeof content !== "string" || content.length === 0) {
-    const error = new Error(`上游 ${provider} 没有返回文本回答`);
+    const error = new Error(`Upstream ${provider} did not return a text answer`);
     error.code = "UPSTREAM_EMPTY";
     throw error;
   }
@@ -106,7 +104,7 @@ async function openaiCompatibleCall({ baseUrl, apiKey, messages, model, provider
   };
 }
 
-/** Phala RedPill。默认基址是公开的 OpenAI 兼容入口，可用 PHALA_BASE_URL 改成 inference.phala.com。 */
+/** Phala RedPill. The default base is the public OpenAI-compatible endpoint. PHALA_BASE_URL can point at inference.phala.com. */
 export async function phalaRedpill({ messages, model }) {
   const apiKey = process.env.PHALA_API_KEY || "";
   const baseUrl = process.env.PHALA_BASE_URL || (apiKey ? "https://api.redpill.ai/v1" : "");
@@ -124,7 +122,7 @@ export async function phalaRedpill({ messages, model }) {
   });
 }
 
-/** NEAR AI Cloud。不猜测主机名：必须同时有 NEAR_AI_BASE_URL 和 NEAR_AI_API_KEY 才出站。 */
+/** NEAR AI Cloud. The hostname is not guessed: both NEAR_AI_BASE_URL and NEAR_AI_API_KEY are required before any request. */
 export async function nearAi({ messages, model }) {
   if (!process.env.NEAR_AI_BASE_URL || !process.env.NEAR_AI_API_KEY) {
     const error = new Error("NEAR_AI_NOT_WIRED");
@@ -158,7 +156,7 @@ export async function complete({ messages, model }) {
     }
     if (!process.env.LLM_API_KEY) {
       console.warn("[TEE][ADAPTER] LLM_API_KEY is not set. Fell back to the demo stub. No external model was called.");
-      return localStub({ messages, reason: "LLM_API_KEY 未设置", attempted: "openai-compatible" });
+      return localStub({ messages, reason: "LLM_API_KEY is not set", attempted: "openai-compatible" });
     }
     return await openaiCompatibleCall({
       baseUrl: process.env.LLM_BASE_URL || "https://api.deepseek.com/v1",

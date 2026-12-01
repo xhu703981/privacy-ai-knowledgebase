@@ -1,12 +1,12 @@
 /**
- * 飞地密钥。
+ * Enclave keys.
  *
- * 演示策略：不把私钥写入磁盘。每次启动用 TEE_KEY_SEED 做 SHA-256，
- * 再派生 X25519（加密）和 Ed25519（证明 / 回执签名）种子，重建同一对密钥。
- * 种子不变，公钥就不变，因此可以提前钉扎到 trust/pinned-public.json。
+ * Demo policy: the private key is not written to disk. Each start hashes TEE_KEY_SEED with SHA-256
+ * and derives the X25519 (encryption) and Ed25519 (attestation and receipt) seeds, rebuilding the same key pair.
+ * A stable seed keeps the public keys stable, so they can be pinned in trust/pinned-public.json.
  *
- * 真实 TEE 应换成硬件密封的随机密钥，并删除这条派生路径。
- * 替换点就是本文件的 loadKeys()。
+ * A real TEE should replace this with a hardware-sealed random key and delete this derivation.
+ * The replacement point is loadKeys() in this file.
  */
 import crypto from "node:crypto";
 

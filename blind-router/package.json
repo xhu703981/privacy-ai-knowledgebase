@@ -2,7 +2,7 @@
   "name": "blind-router",
   "private": true,
   "type": "module",
-  "description": "盲路由：校验企业租户，统计密文字节，原样转发密文。不持有解密私钥。",
+  "description": "Blind router: authenticate the tenant, count ciphertext bytes, and forward ciphertext unchanged. Holds no decryption key.",
   "scripts": {
     "start": "node src/index.js"
   },

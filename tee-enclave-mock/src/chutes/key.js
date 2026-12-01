@@ -1,6 +1,6 @@
 /**
- * Chutes API Key 只留在 8641。
- * 读环境变量，或读 CHUTES_KEY_DIR/api-key 的第一行。不要打印钥匙。
+ * The Chutes API key stays on port 8641.
+ * Read it from the environment, or from the first non-empty line of CHUTES_KEY_DIR/api-key. Never print the key.
  */
 import fs from "node:fs";
 import path from "node:path";

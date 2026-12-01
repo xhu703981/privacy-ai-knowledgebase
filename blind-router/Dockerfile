@@ -1,5 +1,5 @@
 FROM node:22-alpine
-# 与仓库目录一致，src/anchor.js 里的 ../../shared 才能解析到同一份摘要函数。
+# Keep the repo layout so src/anchor.js can resolve ../../shared to the same digest helpers.
 WORKDIR /app
 COPY blind-router/package.json blind-router/package-lock.json ./blind-router/
 RUN cd blind-router && npm ci --omit=dev

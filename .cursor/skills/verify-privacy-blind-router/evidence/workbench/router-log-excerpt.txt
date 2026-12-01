@@ -1,7 +1,14 @@
-======== 盲路由演示日志 / BLIND COURIER ========
-[BLIND-ROUTER][CIPHERTEXT-ONLY] 我收到的 messages 是 Base64 密文。我没有私钥，不能也不打算解密。
-[BLIND-ROUTER][CIPHERTEXT-ONLY] tenant=demo-enterprise requestId=2d656b55-eb7d-4238-ae6a-977fbc38942c model=deepseek-chat bytes=1516 sha256=c8b2386b80f2df39049700bfc772c388df8d4843db6aa800bcc9d2ad5f9964bc head=f8py/POYlKMCWmklsrc5t4ML6zT9x40N8AqQIwZsuFim+5E+…
-[BLIND-ROUTER][CIPHERTEXT-ONLY] 若上一行 head 能被读成中文问题或文档原文，则本演示失败。
+======== BLIND ROUTER ========
+[BLIND-ROUTER][CIPHERTEXT-ONLY] messages is Base64 ciphertext. This process has no private key and will not decrypt it.
+[BLIND-ROUTER][CIPHERTEXT-ONLY] tenant=demo-enterprise requestId=aa91747f-00af-44ac-a7b0-781e090a24df model=deepseek-chat bytes=1096 sha256=e7ad26edeafd656cf82972aa4208119a18962ea19e39b24eb474b82ad84ae33c head=xwcgMNb6zV1faMHLlYMhkfsaQKL7S91NRmHlyVbUBCxa7sZU…
+[BLIND-ROUTER][CIPHERTEXT-ONLY] If the head above can be read as a question or a document, this demo has failed.
 ==============================================
-[BLIND-ROUTER][CIPHERTEXT-ONLY] 已原样回传飞地响应 bytes=1643 累计请求=2。响应体未解密。
-[BLIND-ROUTER][ANCHOR] receipt=56bf0662-d3bd-4613-894b-7ed04f7ff372 sha256=3ee713d193c21ce5e6ba55d37a6d35672996a43f59ab930cef7ef3c2facd3a5e mode=simulated tx=0xad22dc734b30e9e884469a2af6810c34ddddb15e23fb00664c275cbf0b8239b9 The ledger records the digest only. No plaintext and no ciphertext.
+[BLIND-ROUTER][CIPHERTEXT-ONLY] Returned the enclave response unchanged bytes=1443 requests=3. The body was not decrypted.
+[BLIND-ROUTER][ANCHOR] receipt=ba8c9abd-1248-4545-90ad-e03e2f0fa08c sha256=0171f10febb56d3cf55880f91d005a04f239cd4be8fa7e61a7c2eafa9aa4f328 mode=simulated tx=0xbbfcdb6b65f647909cb974c28f58361ad4f002c627558d74443e90ab4b983d0f The ledger records the digest only. No plaintext and no ciphertext.
+======== BLIND ROUTER ========
+[BLIND-ROUTER][CIPHERTEXT-ONLY] messages is Base64 ciphertext. This process has no private key and will not decrypt it.
+[BLIND-ROUTER][CIPHERTEXT-ONLY] tenant=demo-enterprise requestId=5e108cdf-0679-4e0f-8034-27ae1dd4afaf model=deepseek-chat bytes=1240 sha256=cea81ff8a7d8a73681cc8efd7190f54ed23336b103ed6447f86ccc09f012f9fe head=drnRNyQuw7GKrUaDNrKBDrPUgjqmKvAvuTGJL32YTWdMnjDV…
+[BLIND-ROUTER][CIPHERTEXT-ONLY] If the head above can be read as a question or a document, this demo has failed.
+==============================================
+[BLIND-ROUTER][CIPHERTEXT-ONLY] Returned the enclave response unchanged bytes=1543 requests=4. The body was not decrypted.
+[BLIND-ROUTER][ANCHOR] receipt=48e6e9dd-7f31-4481-be3a-0f81a71cd9ad sha256=2b26212a0dcde3d93b95dbbb17413737e0715762ca83a33f81e1d56af1655ee2 mode=simulated tx=0xd5a931f697854c79ecd6325fa266d4c9fb6d30e54ec9de2bf4c422a6c1d056c0 The ledger records the digest only. No plaintext and no ciphertext.

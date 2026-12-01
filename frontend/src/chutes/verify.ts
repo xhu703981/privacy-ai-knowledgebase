@@ -1,7 +1,7 @@
 /**
- * 浏览器侧的 Chutes 核对。
- * DCAP 和 GPU 可以由 8641 跑，但绿盾只在本文件用同一套 decideInstance 再判一次之后才亮。
- * 8641 不能换掉加密公钥：report_data 由这里从 quote 字节重新抽出。
+ * Browser-side Chutes check.
+ * Port 8641 may run DCAP and GPU, but the green shield lights only after this file runs the same decideInstance again.
+ * Port 8641 cannot swap the encryption public key: report_data is extracted here from the quote bytes.
  */
 import { b64ToBytes } from "@protocol";
 import { decideInstance } from "@chutes-bind";

@@ -1,14 +1,14 @@
 /**
- * 演示 / 真实推理的唯一开关。
+ * The single switch between the demo stub and a real adapter.
  *
- * MOCK_MODE 优先于 Phala / NEAR / OpenAI 兼容适配器：
- *   true      这些适配器永远走演示存根，即使填了模型密钥也不出站。
- *   false     按 TEE_PROVIDER 调真实适配器；TEE_PROVIDER 为空或 mock 时，改走 openai-compatible。
- *   未设置    保持原有 TEE_PROVIDER 行为：mock 或空为存根，其余为对应适配器。
+ * MOCK_MODE wins over Phala, NEAR, and the OpenAI-compatible adapter:
+ *   true      those adapters stay on the demo stub, even if a model key is set.
+ *   false     call the adapter named by TEE_PROVIDER. An empty or mock provider uses openai-compatible.
+ *   unset     keep the original TEE_PROVIDER behavior: mock or empty is the stub, anything else is that adapter.
  *
- * TEE_PROVIDER=chutes 不走上面的存根。证明失败也不会改用演示飞地公钥。
+ * TEE_PROVIDER=chutes does not use the stub above. A failed attestation does not fall back to the demo enclave public key.
  *
- * 密钥缺失或上游失败由 complete() 回退到存根，不在这里抛错。
+ * A missing key or a failed upstream call falls back inside complete(). This file does not throw for that.
  */
 
 export function mockModeEnabled() {
@@ -35,7 +35,7 @@ export function resolveInferenceMode() {
   return { kind: "stub", provider: "mock", reason: "TEE_PROVIDER=mock" };
 }
 
-/** Chutes 是另一条通道。MOCK_MODE 不能把它改回演示飞地公钥。 */
+/** Chutes is a separate channel. MOCK_MODE must not switch it back to the demo enclave public key. */
 export function isChutesProvider() {
   return (process.env.TEE_PROVIDER || "").trim().toLowerCase() === "chutes";
 }

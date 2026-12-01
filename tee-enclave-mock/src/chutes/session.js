@@ -1,6 +1,6 @@
 /**
- * Chutes 通道：先核对目录和证据，再原样转发已经加密的报文。
- * 这里不生成加密公钥，也不解密用户问题。
+ * Chutes channel: check the catalog and the evidence, then forward ciphertext that is already encrypted.
+ * This process does not mint an encryption public key and does not decrypt the user question.
  */
 import crypto from "node:crypto";
 import { spawn } from "node:child_process";
@@ -50,7 +50,7 @@ export function runEvidenceVerifier(payload) {
       out += chunk;
     });
     child.stderr.on("data", () => {
-      // 验证库的诊断里可能夹着引用材料。不写入本服务日志。
+      // Verifier diagnostics can include quoted material. Do not write them to this service log.
     });
     child.on("error", () => {
       clearTimeout(timer);
@@ -137,7 +137,7 @@ export async function verifyChutesChannel(attestationNonce) {
 
   const discovery = await fetchInstances(catalog.chuteId, key);
   if (!discovery.ok) {
-    console.error(`[TEE][CHUTES] 实例发现失败 status=${discovery.status || "-"}`);
+    console.error(`[TEE][CHUTES] Instance discovery failed status=${discovery.status || "-"}`);
     return {
       http: 200,
       body: publicBody({
@@ -151,7 +151,7 @@ export async function verifyChutesChannel(attestationNonce) {
   }
   const evidence = await fetchEvidence(catalog.chuteId, attestationNonce, key);
   if (!evidence.ok) {
-    console.error(`[TEE][CHUTES] 证据获取失败 status=${evidence.status || "-"}`);
+    console.error(`[TEE][CHUTES] Evidence fetch failed status=${evidence.status || "-"}`);
     return {
       http: 200,
       body: publicBody({
@@ -251,7 +251,7 @@ export async function verifyChutesChannel(attestationNonce) {
 
   const accepted = instances.filter((item) => item.accepted).length;
   console.log(
-    `[TEE][CHUTES] verify model=${catalog.model} chute=${catalog.chuteId} discovered=${discovery.instances.length} failedList=${failed.size} accepted=${accepted} 未记录密钥，未解密用户内容`,
+    `[TEE][CHUTES] verify model=${catalog.model} chute=${catalog.chuteId} discovered=${discovery.instances.length} failedList=${failed.size} accepted=${accepted} key not logged, user content not decrypted`,
   );
   return {
     http: 200,
@@ -290,7 +290,7 @@ export async function invokeChutesCiphertext(body) {
   const instance = discovery.instances.find((item) => item.instanceId === instanceId);
   const nonce = instance?.nonces?.[0];
   if (!instance || !nonce) {
-    console.error(`[TEE][CHUTES] 实例不在发现列表里，拒绝转发。不改加密公钥。`);
+    console.error(`[TEE][CHUTES] Instance is not in the discovery list. Refusing to forward. The encryption public key was not changed.`);
     return { http: 409, body: { error: "instance_unavailable" } };
   }
   const forwarded = await forwardInvoke({ chuteId, instanceId, nonce, ciphertext });
@@ -299,7 +299,7 @@ export async function invokeChutesCiphertext(body) {
   }
   const forwardId = crypto.randomUUID();
   console.log(
-    `[TEE][CHUTES] forward instance=${instanceId} bytes=${ciphertext.length} responseBytes=${forwarded.ciphertext.length} 未解密请求体`,
+    `[TEE][CHUTES] forward instance=${instanceId} bytes=${ciphertext.length} responseBytes=${forwarded.ciphertext.length} request body not decrypted`,
   );
   return {
     http: 200,

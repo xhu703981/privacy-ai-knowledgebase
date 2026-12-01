@@ -1,9 +1,9 @@
 /**
- * Chutes 证明绑定。浏览器和 8641 用同一份算法。
+ * Chutes attestation binding. The browser and port 8641 use this same algorithm.
  *
- * 这里不做 DCAP，也不做 GPU 验签。形状正确不是通过。
- * report_data 的算法按官方说明：SHA256(证明随机数的十六进制字符串 + E2E 公钥的 Base64 字符串)。
- * 哈希的是这两段文字本身，不是把它们解码之后的字节。
+ * This file does not run DCAP or GPU signature checks. A well-formed bundle is not a pass.
+ * report_data is SHA256 of the attestation nonce hex string concatenated with the E2E public key Base64 string.
+ * The hash covers those two strings themselves, not the bytes after decoding them.
  */
 import { b64ToBytes, canonicalJson, sha256Hex, simulatedTxHash } from "./protocol.js";
 
@@ -13,7 +13,7 @@ export async function expectedReportData(attestationNonce, e2ePubkeyB64) {
   return sha256Hex(`${attestationNonce}${e2ePubkeyB64}`);
 }
 
-/** TD report 从 quote 的第 48 字节开始；report_data 在 TD report 的 520:584。取前 32 字节的十六进制。 */
+/** The TD report starts at quote byte 48. report_data is TD report bytes 520:584. Keep the first 32 bytes as hex. */
 export function extractReportDataHex(quoteBytes) {
   const quote = quoteBytes instanceof Uint8Array ? quoteBytes : new Uint8Array(quoteBytes || []);
   if (quote.length < 632) return "";
@@ -22,8 +22,8 @@ export function extractReportDataHex(quoteBytes) {
 }
 
 /**
- * td_attributes 是小端序十六进制。bit 0 为 1 表示 TD debug 打开。
- * 空字符串或无法解析时返回 null。null 不是“已关闭”。
+ * td_attributes is little-endian hex. Bit 0 set means TD debug is on.
+ * An empty or unparseable value returns null. null is not "debug is off".
  */
 export function debugDisabledFromAttributes(tdAttributesHex) {
   const clean = String(tdAttributesHex || "").trim();
@@ -38,8 +38,8 @@ function pushReason(reasons, code) {
 }
 
 /**
- * 每一项都要实际成立。缺 RSA 材料、DCAP 没跑、debug 未知，都是拒绝。
- * 调用方必须传入浏览器或本进程自己算出的 quote 字节，不能只信一个布尔值。
+ * Every check has to have actually succeeded. Missing RSA material, a DCAP check that did not run, and an unknown debug bit are all rejections.
+ * The caller must pass quote bytes it computed itself. A boolean from another process is not enough.
  */
 export async function decideInstance(input) {
   const reasons = [];
@@ -77,7 +77,7 @@ export async function decideInstance(input) {
   else if (input.gpuOk !== true) pushReason(reasons, "gpu-failed");
 
   if (input.rsa === "passed") {
-    // 只有密码学校验真正成功才算。
+    // Only a cryptographic verification that actually succeeded counts.
   } else if (input.rsa === "failed") pushReason(reasons, "rsa-failed");
   else pushReason(reasons, "rsa-absent");
 
@@ -105,7 +105,7 @@ export async function chutesForwardDigest(record) {
   return sha256Hex(canonicalJson(record));
 }
 
-/** 比对的是密文摘要，不是对用户明文的签名。 */
+/** Compare ciphertext digests. This is not a signature over user plaintext. */
 export async function compareChutesAnchor(record, stored) {
   if (!stored || typeof stored.receiptSha256 !== "string" || typeof stored.txHash !== "string") return "missing";
   const local = await chutesForwardDigest(record);

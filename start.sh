@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # One-command local start: vault, enclave, blind router, workbench.
-#   ./start.sh            前台运行，Ctrl+C 只结束本次启动的进程
-#   ./start.sh --detach   后台运行，PID 写到 .run/
-#   ./start.sh --docker   等价于 docker compose up --build
+#   ./start.sh            foreground; Ctrl+C stops only the processes this start launched
+#   ./start.sh --detach   background; PIDs are written under .run/
+#   ./start.sh --docker   same as docker compose up --build
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -101,12 +101,12 @@ setsid env \
 VAULT_PID=$!
 echo "$VAULT_PID" > .run/vault.pid
 
-# 链上私钥只留给盲路由。飞地不需要它。
+# The chain private key stays with the blind router. The enclave does not need it.
 setsid env -u CHAIN_PRIVATE_KEY -u CHAIN_RPC_URL node tee-enclave-mock/src/index.js >> .run/tee.log 2>&1 &
 TEE_PID=$!
 echo "$TEE_PID" > .run/tee.pid
 
-# 盲路由的环境里拿掉种子和全部模型密钥。多出来的密钥会导致它拒绝启动。
+# Strip the seed and every model key from the blind router environment. An extra key makes it refuse to start.
 setsid env \
   -u TEE_KEY_SEED \
   -u TEE_PRIVATE_KEY \

@@ -2,8 +2,7 @@
   - button "Hardware E2EE Verified"
   - region "Conversation":
     - paragraph: Which finance reference code is recorded?
-    - paragraph: "From the company knowledge base: Finance reference code CANARY-FINANCE-5501 is recorded for the Q4 close. Finance reference code CANARY-FINANCE-5501 is recorded for the Q4 close. Finance reference code CANARY-FINANCE-5501 is recorded for the Q4 close. Account | Code | Amount Travel | CANARY-XLSX-9920 | 100"
-    - button "finance-note.txt · paragraphs 1-1"
+    - paragraph: "From the company knowledge base: Finance reference code CANARY-FINANCE-5501 is recorded for the Q4 close. Finance reference code CANARY-FINANCE-5501 is recorded for the Q4 close. Account | Code | Amount Travel | CANARY-XLSX-9920 | 100"
     - button "finance-note.txt · paragraphs 1-1"
     - button "finance-note.txt · paragraphs 1-1"
     - 'button "q4-budget.xlsx · Sheet: Q4_Budget (rows 1-2)"'
