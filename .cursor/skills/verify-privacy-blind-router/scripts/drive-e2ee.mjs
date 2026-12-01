@@ -278,7 +278,7 @@ try {
       (line) =>
         line.includes("CIPHERTEXT-ONLY") ||
         line.includes("[ANCHOR]") ||
-        line.includes("盲路由演示日志") ||
+        line.includes("BLIND ROUTER") ||
         line.startsWith("========"),
     )
     .join("\n");

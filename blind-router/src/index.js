@@ -216,7 +216,7 @@ async function forwardChutes(req, res, tenant, body) {
   }
   const serialized = JSON.stringify(body);
   if (/[\u4e00-\u9fff]/.test(serialized) || /"role"\s*:/.test(serialized) || /"content"\s*:/.test(serialized) || /"messages"\s*:/.test(serialized)) {
-    console.error("[BLIND-ROUTER][REJECT] Chutes 报文含有明文或消息字段，拒绝转发。");
+    console.error("[BLIND-ROUTER][REJECT] Chutes body contains plaintext or a message field. Not forwarded.");
     res.status(400).json({ error: "plaintext_rejected" });
     return;
   }
@@ -224,12 +224,12 @@ async function forwardChutes(req, res, tenant, body) {
   const requestId = req.get("x-request-id") || crypto.randomUUID();
   const ciphertextSha = crypto.createHash("sha256").update(ciphertext).digest("hex");
   const head = ciphertext.slice(0, 48);
-  console.log("======== 盲路由演示日志 / BLIND COURIER ========");
-  console.log("[BLIND-ROUTER][CIPHERTEXT-ONLY] 我收到的是 Chutes E2EE 密文。我没有私钥，不能也不打算解密。");
+  console.log("======== BLIND ROUTER ========");
+  console.log("[BLIND-ROUTER][CIPHERTEXT-ONLY] This is a Chutes E2EE ciphertext. This process has no private key and will not decrypt it.");
   console.log(
     `[BLIND-ROUTER][CIPHERTEXT-ONLY] tenant=${tenant.id} requestId=${requestId} provider=chutes instance=${body.instanceId} bytes=${ciphertext.length} sha256=${ciphertextSha} head=${head}…`,
   );
-  console.log("[BLIND-ROUTER][CIPHERTEXT-ONLY] 若上一行 head 能被读成中文问题或文档原文，则本演示失败。");
+  console.log("[BLIND-ROUTER][CIPHERTEXT-ONLY] If the head above can be read as a question or a document, this demo has failed.");
   console.log("==============================================");
 
   let upstream;
@@ -348,8 +348,8 @@ app.post("/v1/chat/completions", async (req, res) => {
   }
   const serialized = JSON.stringify(body);
   if (/"role"\s*:/.test(serialized) || /"content"\s*:/.test(serialized)) {
-    console.error("[BLIND-ROUTER][REJECT] 请求 JSON 含有 role/content，疑似明文，拒绝转发。");
-    res.status(400).json({ error: "plaintext_rejected", message: "请求体含有明文消息字段" });
+    console.error("[BLIND-ROUTER][REJECT] Request JSON contains role/content. Treated as plaintext and not forwarded.");
+    res.status(400).json({ error: "plaintext_rejected", message: "The request body contains a plaintext message field." });
     return;
   }
 
@@ -358,12 +358,12 @@ app.post("/v1/chat/completions", async (req, res) => {
   const head = body.messages.slice(0, 48);
 
   // ===== 演示日志：给客户在终端里直接看。这里只有密文。 =====
-  console.log("======== 盲路由演示日志 / BLIND COURIER ========");
-  console.log("[BLIND-ROUTER][CIPHERTEXT-ONLY] 我收到的 messages 是 Base64 密文。我没有私钥，不能也不打算解密。");
+  console.log("======== BLIND ROUTER ========");
+  console.log("[BLIND-ROUTER][CIPHERTEXT-ONLY] messages is Base64 ciphertext. This process has no private key and will not decrypt it.");
   console.log(
     `[BLIND-ROUTER][CIPHERTEXT-ONLY] tenant=${tenant.id} requestId=${requestId} model=${body.model || "-"} bytes=${body.messages.length} sha256=${ciphertextSha} head=${head}…`,
   );
-  console.log("[BLIND-ROUTER][CIPHERTEXT-ONLY] 若上一行 head 能被读成中文问题或文档原文，则本演示失败。");
+  console.log("[BLIND-ROUTER][CIPHERTEXT-ONLY] If the head above can be read as a question or a document, this demo has failed.");
   console.log("==============================================");
 
   let upstream;
