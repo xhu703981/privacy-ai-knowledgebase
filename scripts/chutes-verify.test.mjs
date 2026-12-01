@@ -22,6 +22,8 @@ import { buildE2eeRequest, buildE2eeResponse, decryptE2eeResponse, openE2eeReque
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const canary = "CANARY-CHUTES-7741";
+const venvPython = path.join(root, "tee-enclave-mock/.venv/bin/python");
+const pythonBin = process.env.PYTHON || (fs.existsSync(venvPython) ? venvPython : "python3");
 let failed = 0;
 
 function assert(condition, message) {
@@ -123,7 +125,7 @@ const shape = await decideInstance({
 assert(shape.accepted === false && shape.bindingMatch === true, "a matching quote without DCAP is not a pass");
 
 const sealed = await buildE2eeRequest(pubkey, {
-  model: "Qwen/Qwen3.8-27B-TEE",
+  model: "google/gemma-4-31B-turbo-TEE",
   stream: false,
   messages: [{ role: "user", content: canary }],
 });
@@ -146,14 +148,15 @@ assert(streamRejected, "stream true is rejected");
 
 const verifier = path.join(root, "tee-enclave-mock/src/chutes/verify_evidence.py");
 const quoteB64 = Buffer.from(quote).toString("base64");
-const extracted = await run("python3", [verifier], {}, JSON.stringify({ quote_b64: quoteB64, expected_report_data: expected, gpu_evidence: [] }));
+const extracted = await run(pythonBin, [verifier], {}, JSON.stringify({ quote_b64: quoteB64, expected_report_data: expected, gpu_evidence: [] }));
 const parsed = JSON.parse(extracted.stdout);
 assert(parsed.reportDataFromQuote === expected && parsed.bindingMatch === true, "python extracts the same report_data");
+assert(parsed.dcapRan === true && parsed.dcapStatus !== "UpToDate" && parsed.dcapStatus !== "not-installed", `synthetic quote is not a DCAP pass (status=${parsed.dcapStatus})`);
 assert(parsed.rsa === "absent", "missing RSA material is absent, not a pass");
 assert(parsed.gpuRan === false, "empty GPU evidence does not count as run");
 
 const rsaMaterials = await run(
-  "python3",
+  pythonBin,
   ["-c", `
 import base64, json
 from cryptography import x509
@@ -174,7 +177,7 @@ print(json.dumps({
 `],
 );
 const material = JSON.parse(rsaMaterials.stdout);
-const rsaOk = JSON.parse((await run("python3", [verifier], {}, JSON.stringify({
+const rsaOk = JSON.parse((await run(pythonBin, [verifier], {}, JSON.stringify({
   quote_b64: quoteB64,
   expected_report_data: expected,
   gpu_evidence: [],
@@ -183,7 +186,7 @@ const rsaOk = JSON.parse((await run("python3", [verifier], {}, JSON.stringify({
   attested_body_b64: material.attested_body_b64,
 }))).stdout);
 assert(rsaOk.rsa === "passed", "RSA possession check accepts a real signature");
-const rsaBad = JSON.parse((await run("python3", [verifier], {}, JSON.stringify({
+const rsaBad = JSON.parse((await run(pythonBin, [verifier], {}, JSON.stringify({
   quote_b64: quoteB64,
   expected_report_data: expected,
   gpu_evidence: [],
@@ -224,55 +227,54 @@ const record = chutesForwardRecord({
 assert((await compareChutesAnchor(record, anchor)) === "verified", "ciphertext anchor verifies");
 assert((await compareChutesAnchor(record, { ...anchor, receiptSha256: "ab".repeat(32) })) === "mismatch", "flipped anchor digest is a mismatch");
 
-const pyKem = await run("python3", ["-c", "import pqcrypto.kem.ml_kem_768"]);
-if (pyKem.code !== 0) {
-  console.log("python ml-kem interop skipped");
-} else {
-  const interopDir = fs.mkdtempSync(path.join(os.tmpdir(), "pabr-e2ee-"));
-  const generated = await run(
-    "python3",
-    ["-c", `import pqcrypto.kem.ml_kem_768 as k\npk, sk = k.keygen()\nopen(${JSON.stringify(path.join(interopDir, "sk"))}, "wb").write(sk)\nopen(${JSON.stringify(path.join(interopDir, "pk"))}, "wb").write(pk)`],
-  );
-  assert(generated.code === 0, "python keygen for interop");
-  const foreignPk = bytesToB64(new Uint8Array(fs.readFileSync(path.join(interopDir, "pk"))));
-  const foreignSeal = await buildE2eeRequest(foreignPk, {
-    model: "m",
-    stream: false,
-    messages: [{ role: "user", content: canary }],
-  });
-  fs.writeFileSync(path.join(interopDir, "blob"), foreignSeal.blob);
-  const openedByPython = await run(
-    "python3",
-    ["-c", `
-import base64, gzip, json
+const pyKem = await run(pythonBin, ["-c", "from kyber_py.ml_kem import ML_KEM_768"]);
+assert(pyKem.code === 0, `kyber-py ML-KEM-768 imports with ${pythonBin}`);
+const interopDir = fs.mkdtempSync(path.join(os.tmpdir(), "pabr-e2ee-"));
+const generated = await run(
+  pythonBin,
+  ["-c", `from kyber_py.ml_kem import ML_KEM_768\nek, dk = ML_KEM_768.keygen()\nopen(${JSON.stringify(path.join(interopDir, "dk"))}, "wb").write(dk)\nopen(${JSON.stringify(path.join(interopDir, "ek"))}, "wb").write(ek)`],
+);
+assert(generated.code === 0, "kyber-py keygen for interop");
+const foreignPk = bytesToB64(new Uint8Array(fs.readFileSync(path.join(interopDir, "ek"))));
+const foreignSeal = await buildE2eeRequest(foreignPk, {
+  model: "google/gemma-4-31B-turbo-TEE",
+  stream: false,
+  messages: [{ role: "user", content: canary }],
+});
+fs.writeFileSync(path.join(interopDir, "blob"), foreignSeal.blob);
+const openedByPython = await run(
+  pythonBin,
+  ["-c", `
+import base64, gzip, json, os
 from cryptography.hazmat.primitives.ciphers.aead import ChaCha20Poly1305
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 from cryptography.hazmat.primitives import hashes
-import pqcrypto.kem.ml_kem_768 as kem
+from kyber_py.ml_kem import ML_KEM_768
 root = ${JSON.stringify(interopDir)}
 blob = open(root + "/blob", "rb").read()
-sk = open(root + "/sk", "rb").read()
+dk = open(root + "/dk", "rb").read()
 ct, nonce, packed = blob[:1088], blob[1088:1100], blob[1100:]
-ss = kem.decaps(sk, ct)
+ss = ML_KEM_768.decaps(dk, ct)
 key = HKDF(algorithm=hashes.SHA256(), length=32, salt=ct[:16], info=b"e2e-req-v1").derive(ss)
 payload = json.loads(gzip.decompress(ChaCha20Poly1305(key).decrypt(nonce, packed, None)))
 open(root + "/opened-canary", "w").write(payload["messages"][0]["content"])
-import os
 resp_pk = base64.b64decode(payload["e2e_response_pk"])
-rct, rss = kem.encaps(resp_pk)
+rss, rct = ML_KEM_768.encaps(resp_pk)
 rkey = HKDF(algorithm=hashes.SHA256(), length=32, salt=rct[:16], info=b"e2e-resp-v1").derive(rss)
 rn = os.urandom(12)
 body = gzip.compress(json.dumps({"choices":[{"message":{"content":"The code is CANARY-CHUTES-7741"}}]}).encode())
 open(root + "/reply", "wb").write(rct + rn + ChaCha20Poly1305(rkey).encrypt(rn, body, None))
 `],
-  );
-  assert(openedByPython.code === 0, "python could not open a browser-shaped request");
-  assert(fs.readFileSync(path.join(interopDir, "opened-canary"), "utf8") === canary, "python recovered the canary");
+);
+if (openedByPython.code !== 0) {
+  assert(false, `kyber-py could not open a browser-shaped request: ${openedByPython.stderr.slice(0, 400)}`);
+} else {
+  assert(fs.readFileSync(path.join(interopDir, "opened-canary"), "utf8") === canary, "kyber-py recovered the canary");
   const foreignReply = await decryptE2eeResponse(
     new Uint8Array(fs.readFileSync(path.join(interopDir, "reply"))),
     foreignSeal.responseSecretKey,
   );
-  assert(foreignReply.choices[0].message.content.includes(canary), "browser decrypts a python response");
+  assert(foreignReply.choices[0].message.content.includes(canary), "browser decrypts a kyber-py response");
 }
 
 process.env.TEE_PROVIDER = "chutes";
@@ -286,4 +288,4 @@ if (failed) {
   process.exit(1);
 }
 console.log("chutes verifier unit tests passed");
-console.log(`python-dcap-on-synthetic status=${parsed.dcapStatus} dcapRan=${parsed.dcapRan} gpuRan=${parsed.gpuRan}`);
+console.log(`python-dcap-on-synthetic status=${parsed.dcapStatus} dcapRan=${parsed.dcapRan} gpuRan=${parsed.gpuRan} error=${parsed.error || ""}`);

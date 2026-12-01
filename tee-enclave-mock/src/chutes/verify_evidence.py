@@ -77,7 +77,8 @@ def verify_dcap(result: dict, quote: bytes) -> None:
         result["mrtd"] = str(mrtd)
     except Exception as exc:
         result["dcapStatus"] = "error"
-        result["error"] = type(exc).__name__
+        message = str(exc).splitlines()[0][:180]
+        result["error"] = f"{type(exc).__name__}: {message}" if message else type(exc).__name__
 
 
 def verify_gpu(result: dict, gpu_evidence, expected: str) -> None:
@@ -85,22 +86,28 @@ def verify_gpu(result: dict, gpu_evidence, expected: str) -> None:
         result["gpuRan"] = False
         result["gpuOk"] = False
         return
+    # The SDK logs to the process stdout. Keep that off the JSON result.
+    held_stdout = sys.stdout
+    sys.stdout = sys.stderr
     try:
-        from nv_attestation_sdk.attestation import Attestation, Devices, Environment
-    except ImportError:
-        result["gpuRan"] = False
-        result["gpuOk"] = False
-        result["error"] = ",".join(part for part in (result["error"], "gpu-sdk-missing") if part)
-        return
-    result["gpuRan"] = True
-    try:
-        client = Attestation()
-        client.add_verifier(Devices.GPU, Environment.REMOTE, "", "")
-        client.set_nonce(expected)
-        result["gpuOk"] = bool(client.attest(gpu_evidence))
-    except Exception as exc:
-        result["gpuOk"] = False
-        result["error"] = ",".join(part for part in (result["error"], type(exc).__name__) if part)
+        try:
+            from nv_attestation_sdk.attestation import Attestation, Devices, Environment
+        except ImportError:
+            result["gpuRan"] = False
+            result["gpuOk"] = False
+            result["error"] = ",".join(part for part in (result["error"], "gpu-sdk-missing") if part)
+            return
+        result["gpuRan"] = True
+        try:
+            client = Attestation()
+            client.add_verifier(Devices.GPU, Environment.REMOTE, "", "")
+            client.set_nonce(expected)
+            result["gpuOk"] = bool(client.attest(gpu_evidence))
+        except Exception as exc:
+            result["gpuOk"] = False
+            result["error"] = ",".join(part for part in (result["error"], type(exc).__name__) if part)
+    finally:
+        sys.stdout = held_stdout
 
 
 def verify_rsa(result: dict, payload: dict) -> None:
@@ -148,9 +155,14 @@ def main() -> None:
     expected = str(payload.get("expected_report_data") or "").lower()
     result["reportDataFromQuote"] = extracted
     result["bindingMatch"] = bool(expected) and extracted == expected
-    verify_dcap(result, quote)
-    verify_gpu(result, payload.get("gpu_evidence") or [], expected)
-    verify_rsa(result, payload)
+    held_stdout = sys.stdout
+    sys.stdout = sys.stderr
+    try:
+        verify_dcap(result, quote)
+        verify_gpu(result, payload.get("gpu_evidence") or [], expected)
+        verify_rsa(result, payload)
+    finally:
+        sys.stdout = held_stdout
     sys.stdout.write(json.dumps(result))
 
 

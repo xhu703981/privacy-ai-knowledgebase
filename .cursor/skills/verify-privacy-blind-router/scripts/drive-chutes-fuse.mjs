@@ -56,7 +56,7 @@ await page.route("**/v1/channel", (route) =>
     body: JSON.stringify({
       provider: "chutes",
       channel: "chutes",
-      model: "Qwen/Qwen3.8-27B-TEE",
+      model: "google/gemma-4-31B-turbo-TEE",
       chuteId: "",
       keyConfigured: false,
       stream: false,
@@ -73,7 +73,7 @@ await page.route("**/v1/chutes/verify", async (route) => {
     provider: "chutes",
     verified: false,
     reason: "no-verified-instance",
-    model: "Qwen/Qwen3.8-27B-TEE",
+    model: "google/gemma-4-31B-turbo-TEE",
     chuteId: "9ecb73cc-909b-5334-9cd8-74985945cff5",
     confidentialCompute: true,
     attestationNonce: posted.attestationNonce,

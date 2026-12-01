@@ -8,7 +8,7 @@ const API_BASE = () => (process.env.CHUTES_API_BASE || "https://api.chutes.ai").
 const MODELS_BASE = () => (process.env.CHUTES_MODELS_BASE || "https://llm.chutes.ai").replace(/\/$/, "");
 
 export function configuredModel() {
-  return (process.env.CHUTES_MODEL || "Qwen/Qwen3.8-27B-TEE").trim();
+  return (process.env.CHUTES_MODEL || "google/gemma-4-31B-turbo-TEE").trim();
 }
 
 async function readJson(response) {

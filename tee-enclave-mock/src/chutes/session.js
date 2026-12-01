@@ -3,6 +3,7 @@
  * This process does not mint an encryption public key and does not decrypt the user question.
  */
 import crypto from "node:crypto";
+import os from "node:os";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { b64ToBytes } from "../../../shared/protocol.js";
@@ -37,7 +38,11 @@ export function runEvidenceVerifier(payload) {
   return new Promise((resolve) => {
     let child;
     try {
-      child = spawn("python3", [verifierPath], { stdio: ["pipe", "pipe", "pipe"] });
+      child = spawn(process.env.PYTHON || "python3", [verifierPath], {
+        stdio: ["pipe", "pipe", "pipe"],
+        // The NVIDIA SDK writes verifier.log in the working directory. /tmp is writable by the container user.
+        cwd: os.tmpdir(),
+      });
     } catch {
       resolve(notRun("python-missing"));
       return;

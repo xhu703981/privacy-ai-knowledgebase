@@ -1,0 +1,19 @@
+# Opt-in Chutes channel. The default `docker compose up` does not load this file.
+# The key directory is mounted read-only into 8641 only. 8640 is unchanged.
+#   CHUTES_KEY_DIR=/path/to/key-dir docker compose -f docker-compose.yml -f docker-compose.chutes.yml up --build
+# The directory must contain a file named api-key. Do not commit that file.
+
+services:
+  tee-enclave-mock:
+    environment:
+      TEE_PROVIDER: chutes
+      MOCK_MODE: "false"
+      CHUTES_API_KEY: ""
+      CHUTES_KEY_DIR: /run/chutes-key
+      CHUTES_MODEL: ${CHUTES_MODEL:-google/gemma-4-31B-turbo-TEE}
+      CHUTES_CHUTE_ID: ${CHUTES_CHUTE_ID:-42ee92ba-a537-5a73-8741-876067750db7}
+    volumes:
+      - type: bind
+        source: ${CHUTES_KEY_DIR:?Set CHUTES_KEY_DIR to the directory that contains api-key}
+        target: /run/chutes-key
+        read_only: true

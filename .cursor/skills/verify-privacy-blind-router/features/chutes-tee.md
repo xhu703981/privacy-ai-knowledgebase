@@ -35,3 +35,4 @@ Preconditions:
 - `MOCK_MODE=true` does not switch `TEE_PROVIDER=chutes` back to the demo public key.
 - The Chutes API key is not on the router. Do not put `cpk_` in the router environment to “make the drive pass.”
 - `stream` stays false. This drive does not decrypt a model reply, because no live key is used.
+- The documented Chutes model is `google/gemma-4-31B-turbo-TEE`. A live round trip is `./scripts/verify-chutes-live.sh` with `CHUTES_KEY_DIR` set to a directory that contains `api-key`. That script mounts the directory read-only into 8641 only. Do not mark it passed from this fuse drive, and do not invent a key.

@@ -80,13 +80,37 @@ The demo tenant key `sk-demo-blind-router` is not a model key. The workbench rea
 
 ## Chutes
 
+The default `TEE_PROVIDER` is `mock`. A Chutes launch is opt-in.
+
 Set `TEE_PROVIDER=chutes` only on `8641`. Put the key in `CHUTES_API_KEY` or in `CHUTES_KEY_DIR/api-key` (for example `/home/xhu70/chutes-key/api-key`). Do not commit that file. Do not put the key on `8640` or `8642`.
 
-As of 2026-11-29 the catalog model `Qwen/Qwen3.8-27B-TEE` had `confidential_compute: true` and chute id `9ecb73cc-909b-5334-9cd8-74985945cff5`. Instance ids change. Do not pin them. A name that contains TEE is not enough; the catalog flag has to be true.
+The documented model for that channel is `google/gemma-4-31B-turbo-TEE`, chute id `42ee92ba-a537-5a73-8741-876067750db7`. It is the lowest-priced catalog model that has live end-to-end instances and `confidential_compute: true` ($0.12 in and $0.37 out per 1M tokens). Instance ids change. Do not pin them. A name that contains TEE is not enough; the catalog flag has to be true. If `CHUTES_CHUTE_ID` is set and it does not match the catalog, `8641` stops.
 
-Intel DCAP and the NVIDIA GPU check run inside `8641` when `dcap-qvl`, `nv-attestation-sdk`, and `cryptography` are installed. If they are missing, or any check fails, the badge stays on the circuit breaker and the demo enclave key is not used.
+A live proof of this model returned Intel DCAP `UpToDate` with no advisories (`dcap-qvl` 0.7.1), the debug bit off, `report_data[:32]` equal to `SHA256(nonce + pubkey)`, an NVIDIA NRAS pass (`nv-attestation-sdk` 2.7.3), a verified RSA-PKCS1v15-SHA256 signature over `attested_body`, and one HTTP 200 on `/e2e/invoke`. The decrypted output was the canary. `kyber-py` 1.2.0 (`kyber_py.ml_kem.ML_KEM_768`) is the Python ML-KEM backend. `pqcrypto` 1.0.0 does not import. The NVIDIA SDK may print an end-of-support warning; that warning is not treated as a pass or a failure.
+
+The `8641` image installs `dcap-qvl`, `nv-attestation-sdk`, `kyber-py`, and `cryptography`. If a check does not run, or any check fails, the badge stays on the circuit breaker and the demo enclave key is not used.
 
 `MOCK_MODE=true` does not turn the Chutes channel back into the demo enclave.
+
+Docker without a key:
+
+```bash
+docker compose up --build
+```
+
+Docker with the key mounted read-only into `8641` only:
+
+```bash
+export CHUTES_KEY_DIR=/home/xhu70/chutes-key
+docker compose -f docker-compose.yml -f docker-compose.chutes.yml up --build
+```
+
+One live check through the browser, the router, `8641`, and Chutes:
+
+```bash
+export CHUTES_KEY_DIR=/home/xhu70/chutes-key
+./scripts/verify-chutes-live.sh
+```
 
 ## Verify
 
@@ -96,6 +120,6 @@ Intel DCAP and the NVIDIA GPU check run inside `8641` when `dcap-qvl`, `nv-attes
 
 The script resets `data/vault`, starts the four local processes, and prints PASS or FAIL for lock enforcement, the on-disk byte scan, PDF / DOCX / XLSX retrieval, the scanned-PDF rejection, workspace isolation, and a browser round trip. The browser round trip uses the mock enclave when no Chutes key is configured. It does not claim a live Chutes inference.
 
-`node scripts/chutes-verify.test.mjs` checks the Chutes decision gate, the ML-KEM request blob, and that the router exits when it sees a `cpk_` value without printing it.
+`node scripts/chutes-verify.test.mjs` checks the Chutes decision gate, the ML-KEM request blob, and that the router exits when it sees a `cpk_` value without printing it. The Python half uses `tee-enclave-mock/.venv` when that interpreter exists. Create it with `python3 -m venv tee-enclave-mock/.venv && tee-enclave-mock/.venv/bin/pip install -r tee-enclave-mock/requirements.txt`. A synthetic quote is not a DCAP pass. The test prints the status `dcap-qvl` actually returns.
 
 Screenshots from the vault drive are written to `evidence/kb-vault/`.

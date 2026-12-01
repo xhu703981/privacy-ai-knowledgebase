@@ -45,7 +45,7 @@ export function resolveChannel() {
     return {
       channel: "chutes",
       provider: "chutes",
-      model: (process.env.CHUTES_MODEL || "Qwen/Qwen3.8-27B-TEE").trim(),
+      model: (process.env.CHUTES_MODEL || "google/gemma-4-31B-turbo-TEE").trim(),
     };
   }
   const inference = resolveInferenceMode();

@@ -3,6 +3,7 @@ name: privacy-ai-blind-router
 # One-command demo: workbench, blind router, mock enclave, and the local vault.
 # The browser uses host ports. The router reaches the enclave by service name.
 # The router environment deliberately omits TEE_KEY_SEED, LLM_API_KEY, PHALA_API_KEY, NEAR_AI_API_KEY, and CHUTES_API_KEY.
+# A Chutes key is mounted only by docker-compose.chutes.yml, and only into tee-enclave-mock.
 # The vault environment omits those model keys as well. It refuses to start if one is set.
 
 services:
@@ -30,7 +31,7 @@ services:
       PHALA_ATTESTATION_URL: ${PHALA_ATTESTATION_URL:-}
       CHUTES_API_KEY: ${CHUTES_API_KEY:-}
       CHUTES_KEY_DIR: ${CHUTES_KEY_DIR:-}
-      CHUTES_MODEL: ${CHUTES_MODEL:-}
+      CHUTES_MODEL: ${CHUTES_MODEL:-google/gemma-4-31B-turbo-TEE}
       CHUTES_CHUTE_ID: ${CHUTES_CHUTE_ID:-}
       CHUTES_API_BASE: ${CHUTES_API_BASE:-https://api.chutes.ai}
       CHUTES_MODELS_BASE: ${CHUTES_MODELS_BASE:-https://llm.chutes.ai}
