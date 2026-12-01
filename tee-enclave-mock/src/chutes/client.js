@@ -56,8 +56,16 @@ export async function fetchInstances(chuteId, key) {
   if (!response.ok) return { ok: false, reason: "discovery-unavailable", status: response.status };
   const body = await readJson(response);
   const instances = Array.isArray(body?.instances) ? body.instances : [];
+  // Chutes documents nonce_expires_in as 60s (about 75s in Redis) and returns at most five instances.
+  const expiresAtSec = Number(body?.nonce_expires_at);
+  const expiresInSec = Number(body?.nonce_expires_in);
+  const expiresAtMs =
+    Number.isFinite(expiresAtSec) && expiresAtSec > 0
+      ? expiresAtSec * 1000
+      : Date.now() + (Number.isFinite(expiresInSec) && expiresInSec > 0 ? expiresInSec : 60) * 1000;
   return {
     ok: true,
+    expiresAtMs,
     instances: instances
       .filter((item) => item && typeof item.instance_id === "string" && typeof item.e2e_pubkey === "string")
       .map((item) => ({
@@ -114,7 +122,7 @@ export async function forwardInvoke({ chuteId, instanceId, nonce, ciphertext }) 
   const bytes = Buffer.from(await response.arrayBuffer());
   if (!response.ok) {
     console.error(`[TEE][CHUTES] invoke HTTP ${response.status} bytes=${bytes.length} response body not logged`);
-    return { ok: false, status: 502, reason: "chutes_invoke_failed" };
+    return { ok: false, status: response.status, reason: "chutes_invoke_failed" };
   }
   if (bytes.length === 0 || bytes.length > 2_000_000) {
     return { ok: false, status: 502, reason: "chutes_invoke_failed" };

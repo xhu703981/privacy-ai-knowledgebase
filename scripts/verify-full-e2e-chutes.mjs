@@ -38,8 +38,20 @@ if (!pdfPath || !xlsxPath || !fs.existsSync(pdfPath) || !fs.existsSync(xlsxPath)
   process.exit(1);
 }
 
+const shotDir = path.join(process.cwd(), "evidence", "live");
+fs.mkdirSync(shotDir, { recursive: true });
+
+function clip(text) {
+  return text.replace(/\s+/g, " ").trim().slice(0, 300);
+}
+
 const browser = await chromium.launch({ channel: "chrome", headless: true });
 const page = await browser.newPage({ viewport: { width: 1440, height: 960 } });
+
+async function saveShot(name) {
+  await page.screenshot({ path: path.join(shotDir, name) });
+  console.log(`screenshot ${name}`);
+}
 const networkBodies = [];
 page.on("request", (request) => {
   if (request.method() === "POST" && request.url().includes("/v1/chat/completions")) {
@@ -76,7 +88,7 @@ async function unlockAndUpload() {
   await page.getByRole("button", { name: "Close vault" }).click();
 }
 
-async function ask(question) {
+async function ask(question, label) {
   const before = networkBodies.length;
   const answersBefore = await page.getByTestId("assistant-text").count();
   const started = Date.now();
@@ -94,6 +106,8 @@ async function ask(question) {
     );
   } catch (error) {
     console.log(`latency_ms ${Date.now() - started}`);
+    console.log(`${label}-answer-text none`);
+    await saveShot(`${label}-answer.png`);
     throw error;
   }
   const elapsed = Date.now() - started;
@@ -101,12 +115,19 @@ async function ask(question) {
   const turn = page.getByTestId("chutes-turn");
   const attempts = (await turn.count()) ? (await turn.getAttribute("data-attempts")) || "0" : "0";
   const served = (await turn.count()) ? (await turn.getAttribute("data-served-instance")) || "none" : "none";
+  const attestMs = (await turn.count()) ? (await turn.getAttribute("data-attest-ms")) || "none" : "none";
+  const invokeMs = (await turn.count()) ? (await turn.getAttribute("data-invoke-ms")) || "none" : "none";
   console.log(`attempts=${attempts} served-instance=${served || "none"}`);
+  console.log(`timing attest_ms=${attestMs} invoke_ms=${invokeMs}`);
   if (await page.getByTestId("chat-error").count()) {
     const reason = (await page.getByTestId("chat-error").innerText()).replace(/\s+/g, " ").trim();
+    console.log(`${label}-answer-text none`);
+    await saveShot(`${label}-answer.png`);
     throw new Error(reason || "chat failed");
   }
   const answer = await page.getByTestId("assistant-text").last().innerText();
+  console.log(`${label}-answer-text ${clip(answer)}`);
+  await saveShot(`${label}-answer.png`);
   const body = networkBodies[networkBodies.length - 1] || "";
   return { answer, body, elapsed, posts: networkBodies.length - before, attempts, served };
 }
@@ -148,7 +169,7 @@ try {
     report(false, "semantic-answer", "not sent because attestation did not pass");
   } else {
     await unlockAndUpload();
-    const canaryTurn = await ask("Which live reference code is recorded?");
+    const canaryTurn = await ask("Which live reference code is recorded?", "canary");
     const canaryPosted = (() => {
       try {
         const json = JSON.parse(canaryTurn.body);
@@ -172,6 +193,7 @@ try {
 
     await page.getByTestId("receipt-mark").last().click();
     await page.getByTestId("auditor-drawer").waitFor({ timeout: 10000 });
+    await saveShot("canary-drawer.png");
     const mode = (await page.getByTestId("retrieval-mode").innerText()).replace(/\s+/g, " ").trim();
     const inference = page.getByTestId("inference-source");
     const provider = await inference.getAttribute("data-provider");
@@ -191,7 +213,7 @@ try {
     }
     await page.getByRole("button", { name: "Close" }).click();
 
-    const semanticTurn = await ask("What is our maximum financial payout exposure?");
+    const semanticTurn = await ask("What is our maximum financial payout exposure?", "semantic");
     const semanticPosted = (() => {
       try {
         const json = JSON.parse(semanticTurn.body);
@@ -215,6 +237,8 @@ try {
     report(grounded, "semantic-answer");
     console.log(`latency_ms semantic=${semanticTurn.elapsed}`);
     await page.getByTestId("receipt-mark").last().click();
+    await page.getByTestId("auditor-drawer").waitFor({ timeout: 10000 });
+    await saveShot("semantic-drawer.png");
     const second = page.getByTestId("inference-source");
     report((await second.getAttribute("data-fallback")) === "false" && (await second.getAttribute("data-provider")) === "chutes", "semantic-not-mock");
   }

@@ -19,6 +19,43 @@ import { loadChutesKey } from "./key.js";
 
 const verifierPath = fileURLToPath(new URL("./verify_evidence.py", import.meta.url));
 
+// Invocation nonces are not attestation nonces. Chutes returns at most five instances per
+// GET /e2e/instances, each with single-use nonces (token_urlsafe). The client expiry is 60s.
+// Reuse or the wrong instance is rejected. This map is the only place a nonce is kept, and
+// only after this process has verified that instance. The browser never receives the nonce.
+const BIND_TTL_MS = 30_000;
+const bindings = new Map();
+
+export function usableInvocationNonce(value) {
+  return typeof value === "string" && /^[A-Za-z0-9_-]{8,200}$/.test(value);
+}
+
+function bindingKey(chuteId, instanceId) {
+  return `${chuteId}\n${instanceId}`;
+}
+
+export function bindVerifiedInvocation({ chuteId, instanceId, nonce, expiresAtMs }, now = Date.now()) {
+  if (!usableInvocationNonce(nonce)) return false;
+  if (typeof instanceId !== "string" || !/^[0-9a-fA-F-]{36}$/.test(instanceId)) return false;
+  const key = bindingKey(String(chuteId || ""), instanceId);
+  const cap = Number(expiresAtMs);
+  const expiresAt = Math.min(now + BIND_TTL_MS, Number.isFinite(cap) ? cap : now + BIND_TTL_MS);
+  const current = bindings.get(key);
+  if (expiresAt - now < 5000) return Boolean(current && current.expiresAt - now >= 5000);
+  if (current && current.expiresAt > expiresAt) return true;
+  bindings.set(key, { nonce, expiresAt });
+  return true;
+}
+
+export function claimVerifiedInvocation(chuteId, instanceId, now = Date.now()) {
+  const key = bindingKey(String(chuteId || ""), String(instanceId || ""));
+  const row = bindings.get(key);
+  if (!row) return { ok: false, reason: "missing" };
+  bindings.delete(key);
+  if (row.expiresAt <= now) return { ok: false, reason: "expired" };
+  return { ok: true, nonce: row.nonce };
+}
+
 function notRun(reason) {
   return {
     dcapRan: false,
@@ -140,13 +177,17 @@ export async function verifyChutesChannel(attestationNonce) {
     };
   }
 
-  const discovery = await fetchInstances(catalog.chuteId, key);
-  if (!discovery.ok) {
-    console.error(`[TEE][CHUTES] Instance discovery failed status=${discovery.status || "-"}`);
+  // Evidence uses the caller's attestation nonce and does not start the invocation-nonce clock.
+  // Discovery is fetched after it, once, and that response is the only nonce source for the send.
+  const evidenceStarted = Date.now();
+  const evidence = await fetchEvidence(catalog.chuteId, attestationNonce, key);
+  const evidenceMs = Date.now() - evidenceStarted;
+  if (!evidence.ok) {
+    console.error(`[TEE][CHUTES] Evidence fetch failed status=${evidence.status || "-"}`);
     return {
       http: 200,
       body: publicBody({
-        reason: discovery.reason,
+        reason: evidence.reason,
         attestationNonce,
         model: catalog.model,
         chuteId: catalog.chuteId,
@@ -154,13 +195,15 @@ export async function verifyChutesChannel(attestationNonce) {
       }),
     };
   }
-  const evidence = await fetchEvidence(catalog.chuteId, attestationNonce, key);
-  if (!evidence.ok) {
-    console.error(`[TEE][CHUTES] Evidence fetch failed status=${evidence.status || "-"}`);
+  const discoveryStarted = Date.now();
+  const discovery = await fetchInstances(catalog.chuteId, key);
+  const discoveryMs = Date.now() - discoveryStarted;
+  if (!discovery.ok) {
+    console.error(`[TEE][CHUTES] Instance discovery failed status=${discovery.status || "-"}`);
     return {
       http: 200,
       body: publicBody({
-        reason: evidence.reason,
+        reason: discovery.reason,
         attestationNonce,
         model: catalog.model,
         chuteId: catalog.chuteId,
@@ -175,8 +218,15 @@ export async function verifyChutesChannel(attestationNonce) {
       .filter((item) => item && typeof item.instance_id === "string")
       .map((item) => [item.instance_id, item]),
   );
+  const exclude = new Set(
+    (Array.isArray(body?.excludeInstanceIds) ? body.excludeInstanceIds : []).filter((id) => typeof id === "string"),
+  );
   const instances = [];
+  const attestStarted = Date.now();
+  let checkedCount = 0;
+  let bound = false;
   for (const inst of discovery.instances.slice(0, 16)) {
+    if (exclude.has(inst.instanceId)) continue;
     if (failed.has(inst.instanceId)) {
       instances.push({
         instanceId: inst.instanceId,
@@ -197,6 +247,9 @@ export async function verifyChutesChannel(attestationNonce) {
       });
       continue;
     }
+    const invocationNonce = (inst.nonces || []).find((item) => usableInvocationNonce(item)) || "";
+    if (!invocationNonce) continue;
+    checkedCount += 1;
     const item = evidenceById.get(inst.instanceId);
     const quoteB64 = typeof item?.quote === "string" ? item.quote : "";
     let quoteBytes = new Uint8Array();
@@ -235,6 +288,16 @@ export async function verifyChutesChannel(attestationNonce) {
     ) {
       reasons.push("verifier-disagreement");
     }
+    const passed = decision.accepted && !reasons.includes("verifier-disagreement");
+    if (passed) {
+      bound = bindVerifiedInvocation({
+        chuteId: catalog.chuteId,
+        instanceId: inst.instanceId,
+        nonce: invocationNonce,
+        expiresAtMs: discovery.expiresAtMs,
+      });
+      if (!bound) reasons.push("nonce-window-closed");
+    }
     instances.push({
       instanceId: inst.instanceId,
       inFailedList: false,
@@ -249,10 +312,14 @@ export async function verifyChutesChannel(attestationNonce) {
       mrtd: typeof checked.mrtd === "string" ? checked.mrtd : "",
       reportDataHex: decision.reportDataHex,
       bindingMatch: decision.bindingMatch,
-      accepted: decision.accepted && !reasons.includes("verifier-disagreement"),
+      accepted: passed && bound,
       reasons,
     });
+    // One discovery response is the source of truth. Stop once its nonce is bound,
+    // or once that nonce is already inside the last 5s of its Chutes lifetime.
+    if (passed) break;
   }
+  const attestMs = Date.now() - attestStarted;
 
   const accepted = instances.filter((item) => item.accepted).length;
   for (const item of instances) {
@@ -260,6 +327,9 @@ export async function verifyChutesChannel(attestationNonce) {
       console.log(`[TEE][CHUTES] accepted-instance ${item.instanceId}`);
     }
   }
+  console.log(
+    `[TEE][CHUTES] verify-timing evidence_ms=${evidenceMs} discovery_ms=${discoveryMs} attest_ms=${attestMs} checked=${checkedCount} bound=${bound ? 1 : 0}`,
+  );
   console.log(
     `[TEE][CHUTES] verify model=${catalog.model} chute=${catalog.chuteId} discovered=${discovery.instances.length} failedList=${failed.size} accepted=${accepted} key not logged, user content not decrypted`,
   );
@@ -298,19 +368,27 @@ export async function invokeChutesCiphertext(body) {
   if (/^[0-9a-f-]{36}$/i.test(instanceId)) {
     console.log(`[TEE][CHUTES] attempt instance=${instanceId}`);
   }
-  const discovery = await fetchInstances(chuteId, key);
-  if (!discovery.ok) return { http: 502, body: { error: "discovery-unavailable" } };
-  const instance = discovery.instances.find((item) => item.instanceId === instanceId);
-  const nonce = instance?.nonces?.[0];
-  if (!instance || !nonce) {
+  // The nonce comes from the discovery response that was attested. A new sample is not fetched.
+  const claimed = claimVerifiedInvocation(chuteId, instanceId);
+  if (!claimed.ok) {
     if (/^[0-9a-f-]{36}$/i.test(instanceId)) {
       console.error(`[TEE][CHUTES] attempt instance=${instanceId} result=unavailable`);
     }
-    return { http: 409, body: { error: "instance_unavailable" } };
+    return {
+      http: 409,
+      body: { error: claimed.reason === "expired" ? "nonce_expired" : "instance_unavailable" },
+    };
   }
-  const forwarded = await forwardInvoke({ chuteId, instanceId, nonce, ciphertext });
+  const forwarded = await forwardInvoke({ chuteId, instanceId, nonce: claimed.nonce, ciphertext });
   if (!forwarded.ok) {
-    return { http: forwarded.status || 502, body: { error: forwarded.reason || "chutes_invoke_failed" } };
+    const status = forwarded.status || 502;
+    if (status === 403 || status === 409) {
+      if (/^[0-9a-f-]{36}$/i.test(instanceId)) {
+        console.error(`[TEE][CHUTES] attempt instance=${instanceId} result=unavailable`);
+      }
+      return { http: 409, body: { error: status === 403 ? "nonce_expired" : "instance_unavailable" } };
+    }
+    return { http: status, body: { error: forwarded.reason || "chutes_invoke_failed" } };
   }
   const forwardId = crypto.randomUUID();
   console.log(

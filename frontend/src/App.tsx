@@ -187,7 +187,12 @@ export function App() {
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
   const [chatError, setChatError] = useState("");
-  const [chutesTurn, setChutesTurn] = useState<{ attempts: number; servedInstance: string } | null>(null);
+  const [chutesTurn, setChutesTurn] = useState<{
+    attempts: number;
+    servedInstance: string;
+    attestMs: number;
+    invokeMs: number;
+  } | null>(null);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [selectedAudit, setSelectedAudit] = useState<Audit | null>(null);
   const [vault, setVault] = useState<VaultStatus | null>(null);
@@ -239,8 +244,8 @@ export function App() {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       cache: "no-store",
-      body: JSON.stringify({ attestationNonce: nonce }),
-      signal: AbortSignal.timeout(120000),
+      body: JSON.stringify({ attestationNonce: nonce, excludeInstanceIds: [...exclude] }),
+      signal: AbortSignal.timeout(180000),
     });
     const body = (await response.json()) as ChutesVerifyWire;
     return assessChutesVerify(nonce, body, exclude);
@@ -472,8 +477,8 @@ export function App() {
     return `You are a confidential enterprise assistant. Answer only from the passages below. The browser encrypts the passages and the question before they leave this computer.\n\n${passageBlock(chunks)}`;
   }
 
-  function giveUpOnChutes(attempts: number) {
-    setChutesTurn({ attempts, servedInstance: "" });
+  function giveUpOnChutes(attempts: number, attestMs = 0, invokeMs = 0) {
+    setChutesTurn({ attempts, servedInstance: "", attestMs, invokeMs });
     setChutesSession(null);
     setChutesView({
       ...chutesFallback,
@@ -495,13 +500,17 @@ export function App() {
     appendUser(conversationId, question);
     const exclude = new Set<string>();
     const attemptsAllowed = 3;
+    let attestMs = 0;
+    let invokeMs = 0;
     try {
       for (let attempt = 1; attempt <= attemptsAllowed; attempt += 1) {
+        const attestStarted = Date.now();
         const assessed = await attestChutes(config, exclude);
+        attestMs += Date.now() - attestStarted;
         const session = assessed.session;
         if (!session) {
           if (attempt === attemptsAllowed) {
-            giveUpOnChutes(attempt);
+            giveUpOnChutes(attempt, attestMs, invokeMs);
             return;
           }
           continue;
@@ -523,6 +532,7 @@ export function App() {
         const raw = JSON.stringify(requestBody);
         const sensitive = [question, ...chunks.map((chunk) => chunk.text)].filter(Boolean);
         if (sensitive.some((piece) => raw.includes(piece))) throw new Error("aborted");
+        const invokeStarted = Date.now();
         const response = await fetch(`${config.routerUrl}/v1/chat/completions`, {
           method: "POST",
           headers: {
@@ -533,16 +543,17 @@ export function App() {
           body: raw,
           signal: AbortSignal.timeout(180000),
         });
+        invokeMs += Date.now() - invokeStarted;
         if (response.status === 409) {
           exclude.add(session.instanceId);
           if (attempt === attemptsAllowed) {
-            giveUpOnChutes(attempt);
+            giveUpOnChutes(attempt, attestMs, invokeMs);
             return;
           }
           continue;
         }
         if (response.status === 503) {
-          giveUpOnChutes(attempt);
+          giveUpOnChutes(attempt, attestMs, invokeMs);
           return;
         }
         const data = (await response.json()) as {
@@ -560,7 +571,7 @@ export function App() {
           typeof data.ciphertext !== "string" ||
           typeof data.forwardId !== "string"
         ) {
-          giveUpOnChutes(attempt);
+          giveUpOnChutes(attempt, attestMs, invokeMs);
           return;
         }
         const opened = await decryptE2eeResponse(b64ToBytes(data.ciphertext), sealed.responseSecretKey);
@@ -599,7 +610,7 @@ export function App() {
           promptTokens: usage.prompt,
           completionTokens: usage.completion,
         };
-        setChutesTurn({ attempts: attempt, servedInstance: session.instanceId });
+        setChutesTurn({ attempts: attempt, servedInstance: session.instanceId, attestMs, invokeMs });
         setConversations((current) =>
           current.map((conversation) =>
             conversation.id === conversationId
@@ -622,9 +633,9 @@ export function App() {
         );
         return;
       }
-      giveUpOnChutes(attemptsAllowed);
+      giveUpOnChutes(attemptsAllowed, attestMs, invokeMs);
     } catch {
-      setChutesTurn({ attempts: attemptsAllowed, servedInstance: "" });
+      setChutesTurn({ attempts: attemptsAllowed, servedInstance: "", attestMs, invokeMs });
       setChatError("This message was not sent. The demo enclave key was not used.");
     }
   }
@@ -1010,7 +1021,14 @@ export function App() {
         >
           <div className="mx-auto max-w-[720px] rounded-2xl border border-[#e6e2d8] bg-white px-4 py-3">
             {chutesTurn ? (
-              <p data-testid="chutes-turn" data-attempts={chutesTurn.attempts} data-served-instance={chutesTurn.servedInstance} className="sr-only">
+              <p
+                data-testid="chutes-turn"
+                data-attempts={chutesTurn.attempts}
+                data-served-instance={chutesTurn.servedInstance}
+                data-attest-ms={chutesTurn.attestMs}
+                data-invoke-ms={chutesTurn.invokeMs}
+                className="sr-only"
+              >
                 {chutesTurn.servedInstance
                   ? `Served by ${chutesTurn.servedInstance} after ${chutesTurn.attempts} attempts`
                   : `Stopped after ${chutesTurn.attempts} attempts`}

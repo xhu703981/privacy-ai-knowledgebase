@@ -12,3 +12,4 @@ data/
 coverage/
 playwright-report/
 test-results/
+evidence/live/exit.txt

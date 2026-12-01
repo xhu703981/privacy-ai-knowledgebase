@@ -15,7 +15,7 @@ When `TEE_PROVIDER=chutes`, the workbench must not use the demo enclave key. The
 - The default `./start.sh` launch is the demo enclave, not Chutes. This path is reached by the workbench seeing `channel: "chutes"` from `8641`.
 - The red capsule is `Circuit breaker open`. The question box and the scenario cards stay disabled.
 - Open the capsule to read Intel TDX and NVIDIA status. That drawer must not say the demo stub or `mock-v1` is the Chutes result. `[data-testid="accepted-instance"]` shows the instance id `8641` accepted. The enclave log line is `accepted-instance <id>` and contains no key and no document text.
-- A chat attests again immediately before encryption. If that instance is gone, the browser attests a different listed instance and retries at most 3 times. It never uses the demo enclave key. `[data-testid="chat-error"]` appears when the retries are exhausted. `[data-testid="chutes-turn"]` carries `data-attempts` and `data-served-instance`.
+- A chat attests again immediately before encryption. `8641` fetches evidence first, then one `GET /e2e/instances` sample, attests until one instance passes, and binds that instance's invocation nonce for 30 seconds. Invoke uses that nonce and does not fetch discovery again. A 409 or an expired nonce starts over from discovery, at most 3 times. It never uses the demo enclave key. `[data-testid="chat-error"]` appears when the retries are exhausted. `[data-testid="chutes-turn"]` carries `data-attempts`, `data-served-instance`, `data-attest-ms`, and `data-invoke-ms`.
 
 ## Driving it with Playwright
 

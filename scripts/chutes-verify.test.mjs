@@ -283,6 +283,34 @@ const { isChutesProvider, resolveChannel, resolveInferenceMode } = await import(
 assert(isChutesProvider() && resolveChannel().channel === "chutes", "MOCK_MODE does not turn Chutes into the demo channel");
 assert(resolveInferenceMode().kind === "stub", "MOCK_MODE still forces the old adapters onto the stub");
 
+const { bindVerifiedInvocation, claimVerifiedInvocation } = await import("../tee-enclave-mock/src/chutes/session.js");
+const chute = "11111111-2222-4333-8444-555555555555";
+const instance = "47fad95b-1111-4111-8111-111111111111";
+const other = "00000000-0000-4000-8000-000000000099";
+const now = 1_700_000_000_000;
+assert(
+  bindVerifiedInvocation({ chuteId: chute, instanceId: instance, nonce: "nonce_token_ok", expiresAtMs: now + 60_000 }, now),
+  "a verified instance can be bound",
+);
+assert(claimVerifiedInvocation("other-chute", instance, now + 1000).reason === "missing", "another chute cannot use the binding");
+const claimed = claimVerifiedInvocation(chute, instance, now + 1000);
+assert(claimed.ok === true, "the bound nonce can be claimed once");
+assert(claimVerifiedInvocation(chute, instance, now + 1000).reason === "missing", "a claimed nonce is not reused");
+assert(
+  bindVerifiedInvocation({ chuteId: chute, instanceId: instance, nonce: "second_nonce_ok", expiresAtMs: now + 60_000 }, now),
+  "a fresh discovery can bind again",
+);
+assert(claimVerifiedInvocation(chute, instance, now + 31_000).reason === "expired", "the binding expires after 30s");
+assert(claimVerifiedInvocation(chute, other, now).reason === "missing", "an unattested instance is not forwarded");
+assert(
+  bindVerifiedInvocation({ chuteId: chute, instanceId: instance, nonce: "short_nonce_ok", expiresAtMs: now + 1000 }, now) === false,
+  "a nonce inside its last 5s is not bound",
+);
+assert(
+  bindVerifiedInvocation({ chuteId: chute, instanceId: instance, nonce: "bad nonce", expiresAtMs: now + 60_000 }, now) === false,
+  "a nonce the invoke header cannot carry is rejected",
+);
+
 if (failed) {
   console.error(`${failed} assertion(s) failed`);
   process.exit(1);

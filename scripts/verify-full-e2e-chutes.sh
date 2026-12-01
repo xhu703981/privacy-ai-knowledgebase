@@ -8,13 +8,35 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
-started=$(date +%s)
+mkdir -p evidence/live
+SECONDS=0
 EXIT_STATUS=1
-finish() {
-  echo "elapsed_s=$(( $(date +%s) - started ))"
-  echo "EXIT_CODE=${EXIT_STATUS}"
+printed_exit=0
+print_exit() {
+  set +e
+  set +u
+  trap '' PIPE
+  if [[ "${printed_exit}" == "1" ]]; then
+    return 0
+  fi
+  printed_exit=1
+  local line
+  line="$(printf 'elapsed_s=%s\nEXIT_CODE=%s' "${SECONDS}" "${EXIT_STATUS}")"
+  printf '%s\n' "${line}" || printf '%s\n' "${line}" >&2
+  mkdir -p evidence/live >/dev/null 2>&1
+  printf '%s\n' "${line}" > evidence/live/exit.txt
+  return 0
 }
-trap finish EXIT
+on_pipe() {
+  EXIT_STATUS=1
+  print_exit
+  exit 141
+}
+trap print_exit EXIT
+trap 'EXIT_STATUS=1; exit 130' INT
+trap 'EXIT_STATUS=1; exit 143' TERM
+trap 'EXIT_STATUS=1; exit 129' HUP
+trap on_pipe PIPE
 
 CANARY="${CHUTES_LIVE_CANARY:-CANARY-LIVE-E2E-5521}"
 CLAUSE="The vendor's indemnification ceiling for direct damages is capped at \$250,000 per incident (Clause 9.2)."
@@ -139,6 +161,7 @@ if [[ -n "$ids" ]]; then
 else
   echo "accepted-instance none"
 fi
+printf '%s\n' "$tee_log" | grep -F 'verify-timing' || true
 
 # The ledger file is created on the first anchor write. A missing file before any chat is not an anchor failure.
 ledger_bytes="$(compose exec -T blind-router sh -c 'if [ -f /data/anchor-ledger.json ]; then wc -c < /data/anchor-ledger.json; else echo MISSING; fi' || echo MISSING)"
