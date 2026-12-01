@@ -8,6 +8,13 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
+started=$(date +%s)
+EXIT_STATUS=1
+finish() {
+  echo "elapsed_s=$(( $(date +%s) - started ))"
+  echo "EXIT_CODE=${EXIT_STATUS}"
+}
+trap finish EXIT
 
 CANARY="${CHUTES_LIVE_CANARY:-CANARY-LIVE-E2E-5521}"
 CLAUSE="The vendor's indemnification ceiling for direct damages is capped at \$250,000 per incident (Clause 9.2)."
@@ -177,4 +184,5 @@ else
   ui=1
 fi
 
+EXIT_STATUS="$ui"
 exit "$ui"

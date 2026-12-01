@@ -150,7 +150,7 @@ export function describeChutes(input: {
   };
 }
 
-export async function assessChutesVerify(localNonce: string, body: ChutesVerifyWire | null) {
+export async function assessChutesVerify(localNonce: string, body: ChutesVerifyWire | null, exclude?: ReadonlySet<string>) {
   const nonceOk = Boolean(body) && body?.provider === "chutes" && body.attestationNonce === localNonce;
   const reviewed: Reviewed[] = [];
   if (nonceOk && body) {
@@ -187,7 +187,9 @@ export async function assessChutesVerify(localNonce: string, body: ChutesVerifyW
       });
     }
   }
-  const winner = reviewed.find((row) => row.accepted);
+  const skipped = exclude ?? new Set<string>();
+  const ranked = reviewed.map((row) => (skipped.has(row.item.instanceId || "") ? { ...row, accepted: false } : row));
+  const winner = ranked.find((row) => row.accepted);
   const accepted = Boolean(
     winner &&
       body?.confidentialCompute === true &&
@@ -197,7 +199,7 @@ export async function assessChutesVerify(localNonce: string, body: ChutesVerifyW
   );
   const view = describeChutes({
     body: nonceOk ? body : { ...(body || {}), reason: body?.reason || "nonce-echo-mismatch" },
-    reviewed,
+    reviewed: ranked,
     accepted,
     nonceOk,
   });

@@ -78,14 +78,37 @@ async function unlockAndUpload() {
 
 async function ask(question) {
   const before = networkBodies.length;
+  const answersBefore = await page.getByTestId("assistant-text").count();
   const started = Date.now();
   await page.getByTestId("chat-input").fill(question);
   await page.getByTestId("send-button").click();
-  await page.getByTestId("assistant-text").last().waitFor({ timeout: 180000 });
+  try {
+    await page.waitForFunction(
+      (prior) => {
+        const answers = document.querySelectorAll('[data-testid="assistant-text"]').length;
+        const error = document.querySelector('[data-testid="chat-error"]');
+        return answers > prior || Boolean(error && error.textContent && error.textContent.trim());
+      },
+      answersBefore,
+      { timeout: 240000 },
+    );
+  } catch (error) {
+    console.log(`latency_ms ${Date.now() - started}`);
+    throw error;
+  }
   const elapsed = Date.now() - started;
+  console.log(`latency_ms ${elapsed}`);
+  const turn = page.getByTestId("chutes-turn");
+  const attempts = (await turn.count()) ? (await turn.getAttribute("data-attempts")) || "0" : "0";
+  const served = (await turn.count()) ? (await turn.getAttribute("data-served-instance")) || "none" : "none";
+  console.log(`attempts=${attempts} served-instance=${served || "none"}`);
+  if (await page.getByTestId("chat-error").count()) {
+    const reason = (await page.getByTestId("chat-error").innerText()).replace(/\s+/g, " ").trim();
+    throw new Error(reason || "chat failed");
+  }
   const answer = await page.getByTestId("assistant-text").last().innerText();
   const body = networkBodies[networkBodies.length - 1] || "";
-  return { answer, body, elapsed, posts: networkBodies.length - before };
+  return { answer, body, elapsed, posts: networkBodies.length - before, attempts, served };
 }
 
 try {
@@ -130,7 +153,8 @@ try {
       try {
         const json = JSON.parse(canaryTurn.body);
         return (
-          canaryTurn.posts === 1 &&
+          canaryTurn.posts >= 1 &&
+          canaryTurn.posts <= 3 &&
           json.stream === false &&
           json.provider === "chutes" &&
           typeof json.ciphertext === "string" &&
@@ -141,7 +165,7 @@ try {
         return false;
       }
     })();
-    report(canaryPosted, "ciphertext-request", `posts=${canaryTurn.posts} blob_bytes=${blobBytes(canaryTurn.body)}`);
+    report(canaryPosted, "ciphertext-request", `posts=${canaryTurn.posts} attempts=${canaryTurn.attempts} served-instance=${canaryTurn.served} blob_bytes=${blobBytes(canaryTurn.body)}`);
     report(blobBytes(canaryTurn.body) > 0 && blobBytes(canaryTurn.body) <= 65536, "request-blob-size", `bytes=${blobBytes(canaryTurn.body)}`);
     report(canaryTurn.answer.includes(canary), "canary-answer");
     console.log(`latency_ms canary=${canaryTurn.elapsed}`);
@@ -172,7 +196,8 @@ try {
       try {
         const json = JSON.parse(semanticTurn.body);
         return (
-          semanticTurn.posts === 1 &&
+          semanticTurn.posts >= 1 &&
+          semanticTurn.posts <= 3 &&
           json.provider === "chutes" &&
           !semanticTurn.body.includes(clauseNeedle) &&
           !semanticTurn.body.includes("indemnification")

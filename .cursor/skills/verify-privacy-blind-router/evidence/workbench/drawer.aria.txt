@@ -5,7 +5,7 @@
   - paragraph: Before encryption
   - paragraph: Which finance reference code is recorded? Finance reference code CANARY-FINANCE-5501 is recorded for the Q4 close. Finance reference code CANARY-FINANCE-5501 is recorded for the Q4 close. Account | Code | Amount Travel | CANARY-XLSX-9920 | 100
   - paragraph: What left this computer
-  - paragraph: Y2EgoR1Slu8gE/MnyVqU85qbtntEuItxP9qd7xJSAVjy2SL+8421nOZVREqNScMsHfQpuwgFDcg14TSfoCQqHQ++DytXUlwS… 1240 characters
+  - paragraph: qdHpunIpO3SJ1MlzkIghgW0BhLU9/aBYQiG80NDROLZfMAl2mpnA8jaTpoPMWqQ87JdSsh+KN9xSi6OCBXszsxxhTG3bGhkH… 1240 characters
   - heading "Hardware fingerprint" [level=2]
   - paragraph: 8e003bd515aff085064062554ce7f431ea05a6c87604e258e9b80af3a10f1832
   - paragraph: mock-v1 demo attestation. No remote report was requested from Phala or NEAR.
@@ -23,10 +23,10 @@
       - paragraph: bm25 4 · semantic 0.823692 · fused 0.032522
     - listitem:
       - paragraph: "q4-budget.xlsx · Sheet: Q4_Budget (rows 1-2)"
-      - paragraph: e29955b8908b471b406cf71c33efe893deee203b5b88dea1635e1ed777c5717e
+      - paragraph: ee4ea99dbdab13eaefea118b8fef633346b7e7a4a90e7c70b4c3cba1b8798959
       - paragraph: bm25 1 · semantic 0.629413 · fused 0.031746
   - heading "Receipt anchor" [level=2]
-  - paragraph: "0x57aa548beb46555d1dc96be6587d4ee20bd7bfb8e76041cbee359f9a008c0e97"
+  - paragraph: "0x81164d0ddbb6b1b0913803da61d17c862ec9e3101b533776923c035aff882f36"
   - paragraph: Verified
   - paragraph: simulated local anchor, not broadcast to a chain
   - heading "Inference source" [level=2]

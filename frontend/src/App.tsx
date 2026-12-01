@@ -187,6 +187,7 @@ export function App() {
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
   const [chatError, setChatError] = useState("");
+  const [chutesTurn, setChutesTurn] = useState<{ attempts: number; servedInstance: string } | null>(null);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [selectedAudit, setSelectedAudit] = useState<Audit | null>(null);
   const [vault, setVault] = useState<VaultStatus | null>(null);
@@ -232,16 +233,21 @@ export function App() {
     setLock("verified");
   }
 
-  async function bootstrapChutes(activeConfig: PublicConfig) {
+  async function attestChutes(activeConfig: PublicConfig, exclude: ReadonlySet<string>) {
     const nonce = [...crypto.getRandomValues(new Uint8Array(32))].map((byte) => byte.toString(16).padStart(2, "0")).join("");
     const response = await fetch(`${activeConfig.teeUrl}/v1/chutes/verify`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       cache: "no-store",
       body: JSON.stringify({ attestationNonce: nonce }),
+      signal: AbortSignal.timeout(120000),
     });
     const body = (await response.json()) as ChutesVerifyWire;
-    const assessed = await assessChutesVerify(nonce, body);
+    return assessChutesVerify(nonce, body, exclude);
+  }
+
+  async function bootstrapChutes(activeConfig: PublicConfig) {
+    const assessed = await attestChutes(activeConfig, new Set());
     setChutesView(assessed.view);
     setChutesSession(assessed.session);
     setLock(assessed.accepted ? "verified" : "failed");
@@ -466,129 +472,160 @@ export function App() {
     return `You are a confidential enterprise assistant. Answer only from the passages below. The browser encrypts the passages and the question before they leave this computer.\n\n${passageBlock(chunks)}`;
   }
 
+  function giveUpOnChutes(attempts: number) {
+    setChutesTurn({ attempts, servedInstance: "" });
+    setChutesSession(null);
+    setChutesView({
+      ...chutesFallback,
+      detail: "The attested instance was no longer listed when the ciphertext was sent. The demo enclave key was not used.",
+      inference: "No model was called, and the demo enclave key was not used.",
+    });
+    setLock("failed");
+    setChatError(
+      `The verified instance left before this message could be sent. After ${attempts} attempts, no listed instance stayed available. Nothing was sent to a model, and the demo enclave key was not used.`,
+    );
+  }
+
   async function sendChutes(question: string, chunks: RetrievedChunk[], conversationId: string) {
-    if (!config || !chutesSession) return;
-    const session = chutesSession;
-    const inner = {
-      model: session.model,
-      stream: false as const,
-      messages: [
-        { role: "system", content: systemPrompt(chunks) },
-        { role: "user", content: question },
-      ],
-    };
+    if (!config) return;
+    const innerMessages = [
+      { role: "system", content: systemPrompt(chunks) },
+      { role: "user", content: question },
+    ];
     appendUser(conversationId, question);
+    const exclude = new Set<string>();
+    const attemptsAllowed = 3;
     try {
-      const sealed = await buildE2eeRequest(session.e2ePubkeyB64, inner);
-      const ciphertext = bytesToB64(sealed.blob);
-      const requestBody = {
-        stream: false as const,
-        provider: "chutes" as const,
-        chuteId: session.chuteId,
-        instanceId: session.instanceId,
-        ciphertext,
-        e2ePath: "/v1/chat/completions",
-      };
-      const raw = JSON.stringify(requestBody);
-      const sensitive = [question, ...chunks.map((chunk) => chunk.text)].filter(Boolean);
-      if (sensitive.some((piece) => raw.includes(piece))) throw new Error("aborted");
-      const response = await fetch(`${config.routerUrl}/v1/chat/completions`, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${apiKey.trim()}`,
-          "X-Request-Id": crypto.randomUUID(),
-        },
-        body: raw,
-        signal: AbortSignal.timeout(180000),
-      });
-      if (response.status === 409 || response.status === 503) {
-        setChutesSession(null);
-        setChutesView({
-          ...chutesFallback,
-          detail: "The instance left the verified set, or the adapter has no key. The demo enclave key was not used.",
-          inference: "The Chutes instance is no longer valid. No model was called, and the demo enclave key was not used.",
+      for (let attempt = 1; attempt <= attemptsAllowed; attempt += 1) {
+        const assessed = await attestChutes(config, exclude);
+        const session = assessed.session;
+        if (!session) {
+          if (attempt === attemptsAllowed) {
+            giveUpOnChutes(attempt);
+            return;
+          }
+          continue;
+        }
+        setChutesView(assessed.view);
+        setChutesSession(session);
+        setLock("verified");
+        const inner = { model: session.model, stream: false as const, messages: innerMessages };
+        const sealed = await buildE2eeRequest(session.e2ePubkeyB64, inner);
+        const ciphertext = bytesToB64(sealed.blob);
+        const requestBody = {
+          stream: false as const,
+          provider: "chutes" as const,
+          chuteId: session.chuteId,
+          instanceId: session.instanceId,
+          ciphertext,
+          e2ePath: "/v1/chat/completions",
+        };
+        const raw = JSON.stringify(requestBody);
+        const sensitive = [question, ...chunks.map((chunk) => chunk.text)].filter(Boolean);
+        if (sensitive.some((piece) => raw.includes(piece))) throw new Error("aborted");
+        const response = await fetch(`${config.routerUrl}/v1/chat/completions`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${apiKey.trim()}`,
+            "X-Request-Id": crypto.randomUUID(),
+          },
+          body: raw,
+          signal: AbortSignal.timeout(180000),
         });
-        setLock("failed");
-        setChatError("This message was not sent.");
+        if (response.status === 409) {
+          exclude.add(session.instanceId);
+          if (attempt === attemptsAllowed) {
+            giveUpOnChutes(attempt);
+            return;
+          }
+          continue;
+        }
+        if (response.status === 503) {
+          giveUpOnChutes(attempt);
+          return;
+        }
+        const data = (await response.json()) as {
+          provider?: string;
+          instanceId?: string;
+          chuteId?: string;
+          ciphertext?: string;
+          forwardId?: string;
+        };
+        if (
+          !response.ok ||
+          data.provider !== "chutes" ||
+          data.instanceId !== session.instanceId ||
+          data.chuteId !== session.chuteId ||
+          typeof data.ciphertext !== "string" ||
+          typeof data.forwardId !== "string"
+        ) {
+          giveUpOnChutes(attempt);
+          return;
+        }
+        const opened = await decryptE2eeResponse(b64ToBytes(data.ciphertext), sealed.responseSecretKey);
+        const content = e2eeCompletionText(opened);
+        const usage = usageCounts(opened);
+        const requestSha256 = await sha256Hex(ciphertext);
+        const responseSha256 = await sha256Hex(data.ciphertext);
+        const record = chutesForwardRecord({
+          forwardId: data.forwardId,
+          requestSha256,
+          responseSha256,
+          instanceId: session.instanceId,
+          chuteId: session.chuteId,
+        });
+        type AnchorRecord = { receiptSha256?: string; txHash?: string; mode?: string; note?: string };
+        let stored: AnchorRecord | null = null;
+        try {
+          const anchorRes = await fetch(`${config.routerUrl}/v1/anchors/${data.forwardId}`, {
+            headers: { Authorization: `Bearer ${apiKey.trim()}` },
+          });
+          if (anchorRes.ok) stored = (await anchorRes.json()) as AnchorRecord;
+        } catch {
+          stored = null;
+        }
+        const anchorStatus = await compareChutesAnchor(record, stored);
+        const audit: Audit = {
+          plain: [question, ...chunks.map((chunk) => chunk.text)].join("\n\n"),
+          ciphertext,
+          txHash: stored?.txHash || response.headers.get("X-Anchor-Tx") || "—",
+          anchorNote: stored?.note || "Ciphertext digest only. Not a signature over the plaintext.",
+          anchorStatus,
+          inferenceLabel: `Chutes · ${session.model} · instance ${session.instanceId} · Intel TDX DCAP UpToDate · NVIDIA GPU passed`,
+          provenance: provenanceOf(chunks),
+          provider: "chutes",
+          fallback: false,
+          promptTokens: usage.prompt,
+          completionTokens: usage.completion,
+        };
+        setChutesTurn({ attempts: attempt, servedInstance: session.instanceId });
+        setConversations((current) =>
+          current.map((conversation) =>
+            conversation.id === conversationId
+              ? {
+                  ...conversation,
+                  items: [
+                    ...conversation.items,
+                    {
+                      id: crypto.randomUUID(),
+                      role: "assistant",
+                      content: content || "The model returned no text.",
+                      receiptOk: true,
+                      audit,
+                      sources: chunks.map((chunk) => ({ filename: chunk.filename, location: chunk.location })),
+                    },
+                  ],
+                }
+              : conversation,
+          ),
+        );
         return;
       }
-      const data = (await response.json()) as {
-        provider?: string;
-        instanceId?: string;
-        chuteId?: string;
-        ciphertext?: string;
-        forwardId?: string;
-      };
-      if (
-        !response.ok ||
-        data.provider !== "chutes" ||
-        data.instanceId !== session.instanceId ||
-        data.chuteId !== session.chuteId ||
-        typeof data.ciphertext !== "string" ||
-        typeof data.forwardId !== "string"
-      ) {
-        setChatError("This message was not sent.");
-        return;
-      }
-      const opened = await decryptE2eeResponse(b64ToBytes(data.ciphertext), sealed.responseSecretKey);
-      const content = e2eeCompletionText(opened);
-      const usage = usageCounts(opened);
-      const requestSha256 = await sha256Hex(ciphertext);
-      const responseSha256 = await sha256Hex(data.ciphertext);
-      const record = chutesForwardRecord({
-        forwardId: data.forwardId,
-        requestSha256,
-        responseSha256,
-        instanceId: session.instanceId,
-        chuteId: session.chuteId,
-      });
-      type AnchorRecord = { receiptSha256?: string; txHash?: string; mode?: string; note?: string };
-      let stored: AnchorRecord | null = null;
-      try {
-        const anchorRes = await fetch(`${config.routerUrl}/v1/anchors/${data.forwardId}`, {
-          headers: { Authorization: `Bearer ${apiKey.trim()}` },
-        });
-        if (anchorRes.ok) stored = (await anchorRes.json()) as AnchorRecord;
-      } catch {
-        stored = null;
-      }
-      const anchorStatus = await compareChutesAnchor(record, stored);
-      const audit: Audit = {
-        plain: [question, ...chunks.map((chunk) => chunk.text)].join("\n\n"),
-        ciphertext,
-        txHash: stored?.txHash || response.headers.get("X-Anchor-Tx") || "—",
-        anchorNote: stored?.note || "Ciphertext digest only. Not a signature over the plaintext.",
-        anchorStatus,
-        inferenceLabel: `Chutes · ${session.model} · instance ${session.instanceId} · Intel TDX DCAP UpToDate · NVIDIA GPU passed`,
-        provenance: provenanceOf(chunks),
-        provider: "chutes",
-        fallback: false,
-        promptTokens: usage.prompt,
-        completionTokens: usage.completion,
-      };
-      setConversations((current) =>
-        current.map((conversation) =>
-          conversation.id === conversationId
-            ? {
-                ...conversation,
-                items: [
-                  ...conversation.items,
-                  {
-                    id: crypto.randomUUID(),
-                    role: "assistant",
-                    content: content || "The model returned no text.",
-                    receiptOk: true,
-                    audit,
-                    sources: chunks.map((chunk) => ({ filename: chunk.filename, location: chunk.location })),
-                  },
-                ],
-              }
-            : conversation,
-        ),
-      );
+      giveUpOnChutes(attemptsAllowed);
     } catch {
-      setChatError("This message was not sent.");
+      setChutesTurn({ attempts: attemptsAllowed, servedInstance: "" });
+      setChatError("This message was not sent. The demo enclave key was not used.");
     }
   }
 
@@ -972,6 +1009,13 @@ export function App() {
           }}
         >
           <div className="mx-auto max-w-[720px] rounded-2xl border border-[#e6e2d8] bg-white px-4 py-3">
+            {chutesTurn ? (
+              <p data-testid="chutes-turn" data-attempts={chutesTurn.attempts} data-served-instance={chutesTurn.servedInstance} className="sr-only">
+                {chutesTurn.servedInstance
+                  ? `Served by ${chutesTurn.servedInstance} after ${chutesTurn.attempts} attempts`
+                  : `Stopped after ${chutesTurn.attempts} attempts`}
+              </p>
+            ) : null}
             {chatError ? (
               <p data-testid="chat-error" className="mb-2 text-sm text-[#8d2d2d]">
                 {chatError}

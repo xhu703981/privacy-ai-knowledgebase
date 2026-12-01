@@ -295,12 +295,17 @@ export async function invokeChutesCiphertext(body) {
   }
   if (ciphertext.length < 1116) return { http: 400, body: { error: "bad_ciphertext" } };
 
+  if (/^[0-9a-f-]{36}$/i.test(instanceId)) {
+    console.log(`[TEE][CHUTES] attempt instance=${instanceId}`);
+  }
   const discovery = await fetchInstances(chuteId, key);
   if (!discovery.ok) return { http: 502, body: { error: "discovery-unavailable" } };
   const instance = discovery.instances.find((item) => item.instanceId === instanceId);
   const nonce = instance?.nonces?.[0];
   if (!instance || !nonce) {
-    console.error(`[TEE][CHUTES] Instance is not in the discovery list. Refusing to forward. The encryption public key was not changed.`);
+    if (/^[0-9a-f-]{36}$/i.test(instanceId)) {
+      console.error(`[TEE][CHUTES] attempt instance=${instanceId} result=unavailable`);
+    }
     return { http: 409, body: { error: "instance_unavailable" } };
   }
   const forwarded = await forwardInvoke({ chuteId, instanceId, nonce, ciphertext });
