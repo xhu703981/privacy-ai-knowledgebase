@@ -14,12 +14,13 @@ Only one instance can bind 4317, 8640, and 8641. If something else already owns 
 From the repository root:
 
 ```bash
-npm install
+python3 -m venv .venv
+.venv/bin/pip install -r requirements-dev.txt
 export USAGE_FILE="$PWD/.run/verify-usage.json"
 ./start.sh --detach
 ```
 
-`npm install` pulls Playwright, which the drive uses with the system Chrome channel (`channel: "chrome"`). `start.sh --detach` installs the Python virtualenvs for 8640 and 8641 when `fastapi` is missing, starts tee-enclave-mock, blind-router, kb-vault, and Vite, and writes `.run/instance.env` plus the four pid files.
+The dev virtualenv holds Playwright for Python. The drive uses the system Chrome channel (`channel="chrome"`) and does not download a second browser. `start.sh --detach` installs the Python virtualenvs for 8640 and 8641 when `fastapi` is missing, installs the frontend npm packages when `frontend/node_modules` is missing, starts tee-enclave-mock, blind-router, kb-vault, and Vite, and writes `.run/instance.env` plus the four pid files.
 
 Ready means all three respond, not merely that a process exists:
 
@@ -48,7 +49,7 @@ Doctor is read-only. It checks that the PIDs in `.run/instance.env` are alive, t
 Use Playwright against the real workbench. Stable handles are `data-testid` and the accessible names below. Do not click by coordinates. There is no tamper button on the workbench. Fail-closed is proven by altering the live attestation response before the page verifies it.
 
 ```bash
-node .cursor/skills/verify-privacy-blind-router/scripts/drive-e2ee.mjs
+python3 .cursor/skills/verify-privacy-blind-router/scripts/drive_e2ee.py
 ```
 
 The helper covers the commercial path in one run:
@@ -81,11 +82,11 @@ Write proof under `.cursor/skills/verify-privacy-blind-router/evidence/workbench
 Also run the Chutes checks. They do not replace the demo drive and they do not light a green Chutes shield from a fixture:
 
 ```bash
-node scripts/chutes-verify.test.mjs
-node .cursor/skills/verify-privacy-blind-router/scripts/drive-chutes-fuse.mjs
+python3 scripts/chutes_verify_test.py
+python3 .cursor/skills/verify-privacy-blind-router/scripts/drive_chutes_fuse.py
 ```
 
-The unit test checks the documented `report_data` hash, the fail-closed gate, the ML-KEM request and response blobs, and that the router exits when it sees a `cpk_` value without printing it. The browser drive intercepts `/v1/channel` and `/v1/chutes/verify`. A matching quote with DCAP not run, an instance in `failed_instance_ids`, and a helper that claims `UpToDate` with a mismatched `report_data` must all stay on `Circuit breaker open` with the question box disabled and no chat POST. Evidence goes to `evidence/chutes-fuse/`. A live encrypted inference is not part of this drive. Do not invent a Chutes API key to make the capsule green.
+The unit test checks the documented `report_data` hash, the fail-closed gate, the ML-KEM request and response blobs, and that the router exits when it sees a refused key prefix without printing the value. The browser drive intercepts `/v1/channel` and `/v1/chutes/verify`. A matching quote with DCAP not run, an instance in `failed_instance_ids`, and a helper that claims `UpToDate` with a mismatched `report_data` must all stay on `Circuit breaker open` with the question box disabled and no chat POST. Evidence goes to `evidence/chutes-fuse/`. A live encrypted inference is not part of this drive. Do not invent a Chutes API key to make the capsule green.
 
 Cleanup must not delete this directory or `evidence/chutes-fuse/`. Older evidence under `evidence/e2ee-chat/` is left in place.
 
@@ -102,9 +103,9 @@ If launch failed after starting processes, run cleanup before the next attempt s
 ## Helpers
 
 - `.cursor/skills/verify-privacy-blind-router/scripts/doctor.sh` — read-only readiness check. Invoke as `.cursor/skills/verify-privacy-blind-router/scripts/doctor.sh` from the repo root.
-- `.cursor/skills/verify-privacy-blind-router/scripts/drive-e2ee.mjs` — Playwright drive of the commercial workbench. Invoke as `node .cursor/skills/verify-privacy-blind-router/scripts/drive-e2ee.mjs` from the repo root.
-- `.cursor/skills/verify-privacy-blind-router/scripts/drive-chutes-fuse.mjs` — Playwright drive of the Chutes fail-closed path. Invoke as `node .cursor/skills/verify-privacy-blind-router/scripts/drive-chutes-fuse.mjs` from the repo root.
-- `scripts/chutes-verify.test.mjs` — algorithm and router-refusal tests. Invoke as `node scripts/chutes-verify.test.mjs` from the repo root.
+- `.cursor/skills/verify-privacy-blind-router/scripts/drive_e2ee.py` — Playwright drive of the commercial workbench. Invoke as `python3 .cursor/skills/verify-privacy-blind-router/scripts/drive_e2ee.py` from the repo root.
+- `.cursor/skills/verify-privacy-blind-router/scripts/drive_chutes_fuse.py` — Playwright drive of the Chutes fail-closed path. Invoke as `python3 .cursor/skills/verify-privacy-blind-router/scripts/drive_chutes_fuse.py` from the repo root.
+- `scripts/chutes_verify_test.py` — algorithm and router-refusal tests. Invoke as `python3 scripts/chutes_verify_test.py` from the repo root. The browser half imports `shared/protocol.js` inside Chrome.
 - `.cursor/skills/verify-privacy-blind-router/scripts/cleanup.sh` — stop the recorded instance. Invoke as `.cursor/skills/verify-privacy-blind-router/scripts/cleanup.sh` from the repo root.
 
 Feature map: `features/README.md`.

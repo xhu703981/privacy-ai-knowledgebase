@@ -29,7 +29,7 @@ Preconditions:
 - **Read the wire.** The single `POST /v1/chat/completions` body has `stream` false and `messages` as a string. The raw body does not contain `CANARY-FINANCE-5501`.
 - **Read the main column.** Before the drawer opens, `main` inner text does not contain `X25519`, `Base64`, `8640`, or `8641`.
 - **Read the router.** `.run/router.log` contains `[BLIND-ROUTER][CIPHERTEXT-ONLY]` and the first 48 characters of `messages`, and does not contain `CANARY-FINANCE-5501`.
-- **Proof.** Save `answer.png` and `answer.aria.txt` under `.cursor/skills/verify-privacy-blind-router/evidence/workbench/`. The helper `node .cursor/skills/verify-privacy-blind-router/scripts/drive-e2ee.mjs` does this together with the shield and the anchor.
+- **Proof.** Save `answer.png` and `answer.aria.txt` under `.cursor/skills/verify-privacy-blind-router/evidence/workbench/`. The helper `python3 .cursor/skills/verify-privacy-blind-router/scripts/drive_e2ee.py` does this together with the shield and the anchor.
 
 ## Gotchas
 

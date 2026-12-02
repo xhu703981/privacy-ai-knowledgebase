@@ -59,7 +59,11 @@ fi
 echo "PASS key-mount-read-only"
 
 set +e
-CHUTES_LIVE_CANARY="$CANARY" node scripts/verify-chutes-live.mjs
+PY_DEV="$ROOT/.venv/bin/python"
+if [[ ! -x "$PY_DEV" ]]; then
+  PY_DEV=python3
+fi
+CHUTES_LIVE_CANARY="$CANARY" "$PY_DEV" scripts/verify_chutes_live.py
 ui=$?
 set -e
 

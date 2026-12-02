@@ -1,4 +1,5 @@
 node_modules/
+.venv/
 kb-vault/.venv/
 kb-vault/models/
 tee-enclave-mock/.venv/

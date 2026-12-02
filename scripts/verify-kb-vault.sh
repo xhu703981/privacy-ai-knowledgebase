@@ -29,12 +29,16 @@ fi
 set +e
 "$PY" "$ROOT/scripts/verify-kb-vault.py"
 py_status=$?
-node "$ROOT/scripts/verify-kb-vault-e2e.mjs"
-node_status=$?
+PY_DEV="$ROOT/.venv/bin/python"
+if [[ ! -x "$PY_DEV" ]]; then
+  PY_DEV=python3
+fi
+"$PY_DEV" "$ROOT/scripts/verify_kb_vault_e2e.py"
+e2e_status=$?
 set -e
 
-if [[ "$py_status" != "0" || "$node_status" != "0" ]]; then
-  echo "FAIL verify-kb-vault py=${py_status} e2e=${node_status}"
+if [[ "$py_status" != "0" || "$e2e_status" != "0" ]]; then
+  echo "FAIL verify-kb-vault py=${py_status} e2e=${e2e_status}"
   exit 1
 fi
 echo "PASS verify-kb-vault"

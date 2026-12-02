@@ -1,4 +1,4 @@
-"""Deterministic nonce-binding checks used by scripts/chutes-verify.test.mjs. Prints JSON."""
+"""Deterministic nonce-binding checks used by scripts/chutes_verify_test.py. Prints JSON."""
 
 from __future__ import annotations
 

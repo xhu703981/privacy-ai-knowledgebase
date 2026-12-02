@@ -49,7 +49,7 @@ def _check_pin() -> None:
     if not same:
         print(
             "[TEE][PIN-MISMATCH] The public key derived from TEE_KEY_SEED does not match trust/pinned-public.json. "
-            "The browser will fail closed. Run node scripts/derive-trust.mjs and rebuild the frontend.",
+            "The browser will fail closed. Run python3 scripts/derive_trust.py and rebuild the frontend.",
             flush=True,
         )
     else:

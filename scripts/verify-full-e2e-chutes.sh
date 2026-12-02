@@ -134,7 +134,11 @@ book.save(root / "live-codes.xlsx")
 PY
 
 set +e
-E2E_PDF="$FIXTURE_DIR/exposure.pdf" E2E_XLSX="$FIXTURE_DIR/live-codes.xlsx" CHUTES_LIVE_CANARY="$CANARY" node scripts/verify-full-e2e-chutes.mjs
+PY_DEV="$ROOT/.venv/bin/python"
+if [[ ! -x "$PY_DEV" ]]; then
+  PY_DEV=python3
+fi
+E2E_PDF="$FIXTURE_DIR/exposure.pdf" E2E_XLSX="$FIXTURE_DIR/live-codes.xlsx" CHUTES_LIVE_CANARY="$CANARY" "$PY_DEV" scripts/verify_full_e2e_chutes.py
 ui=$?
 set -e
 

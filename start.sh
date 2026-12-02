@@ -43,15 +43,17 @@ export TEE_UPSTREAM="http://127.0.0.1:${PORT_TEE}"
 mkdir -p .run data "$(dirname "$USAGE_FILE")" "$(dirname "$ANCHOR_LEDGER")"
 
 port_open() {
-  node -e '
-    const net = require("node:net");
-    const port = Number(process.argv[1]);
-    const socket = net.connect({ port, host: "127.0.0.1" }, () => {
-      socket.end();
-      process.exit(0);
-    });
-    socket.on("error", () => process.exit(1));
-  ' "$1"
+  python3 -c '
+import socket, sys
+sock = socket.socket()
+sock.settimeout(0.4)
+try:
+    sock.connect(("127.0.0.1", int(sys.argv[1])))
+except OSError:
+    raise SystemExit(1)
+finally:
+    sock.close()
+' "$1"
 }
 
 if port_open "$PORT_TEE" || port_open "$PORT_ROUTER" || port_open "$PORT_VAULT" || port_open "$PORT_WEB"; then
@@ -84,7 +86,7 @@ ensure_venv tee-enclave-mock
 install_if_needed frontend
 
 if [[ ! -f "$PIN_FILE" || ! -f frontend/src/trust/pinned-trust.json ]]; then
-  node scripts/derive-trust.mjs
+  python3 scripts/derive_trust.py
 fi
 
 if [[ ! -x kb-vault/.venv/bin/python ]]; then

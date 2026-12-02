@@ -6,17 +6,10 @@
   "scripts": {
     "start": "bash start.sh",
     "stop": "bash scripts/stop.sh",
-    "pin-trust": "node scripts/derive-trust.mjs",
-    "prove": "node scripts/prove.mjs"
+    "pin-trust": "python3 scripts/derive_trust.py",
+    "prove": "python3 scripts/prove.py"
   },
   "engines": {
     "node": ">=20"
-  },
-  "devDependencies": {
-    "playwright": "^1.49.1"
-  },
-  "dependencies": {
-    "@noble/ciphers": "^1.3.0",
-    "@noble/post-quantum": "^0.5.1"
   }
 }

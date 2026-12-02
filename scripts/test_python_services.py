@@ -256,8 +256,9 @@ print(json.dumps({"accepted": decision["accepted"], "reasons": decision["reasons
             fail("router log contains the rejected question")
         print("ok  plaintext array rejected and not logged")
 
+        dev_python = ROOT / ".venv" / "bin" / "python"
         trip = subprocess.run(
-            ["node", "scripts/py-service-roundtrip.mjs"],
+            [str(dev_python if dev_python.is_file() else Path(sys.executable)), "scripts/py_service_roundtrip.py"],
             cwd=ROOT,
             capture_output=True,
             text=True,

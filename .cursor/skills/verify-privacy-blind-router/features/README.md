@@ -18,7 +18,7 @@ This directory is the maintained source for verifying the commercial workbench o
 - Start every recipe from a freshly loaded workbench unless that recipe says otherwise.
 - Prefer `data-testid` and accessible names over coordinates.
 - Browser actions go through Playwright (`channel: "chrome"`). Service checks go through `curl` against the router or enclave.
-- The drive helper is `node .cursor/skills/verify-privacy-blind-router/scripts/drive-e2ee.mjs`. It covers the green/red badge, the canary, and the anchor drawer.
+- The drive helper is `python3 .cursor/skills/verify-privacy-blind-router/scripts/drive_e2ee.py`. It covers the green/red badge, the canary, and the anchor drawer.
 - Do not remove `.cursor/skills/verify-privacy-blind-router/evidence/` during cleanup.
 
 ## Proof and skip reporting

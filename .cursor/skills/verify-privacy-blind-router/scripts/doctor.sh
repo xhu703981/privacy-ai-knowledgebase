@@ -42,27 +42,24 @@ tee_health="$(curl -sf "http://127.0.0.1:${TEE_PORT}/health")"
 vault_health="$(curl -sf "http://127.0.0.1:${VAULT_PORT}/health")"
 web_html="$(curl -sf "http://127.0.0.1:${FRONTEND_PORT}/")"
 
-node -e '
-const router = JSON.parse(process.argv[1]);
-const tee = JSON.parse(process.argv[2]);
-const vault = JSON.parse(process.argv[3]);
-const html = process.argv[4];
-if (router.service !== "blind-router" || router.holdsPrivateKey !== false || router.plaintextLogged !== false) {
-  console.error("doctor: router health is not a blind courier", router);
-  process.exit(1);
-}
-if (tee.service !== "tee-enclave-mock" || tee.holdsPrivateKey !== true) {
-  console.error("doctor: enclave health is unexpected", tee);
-  process.exit(1);
-}
-if (vault.service !== "kb-vault") {
-  console.error("doctor: vault health is unexpected", vault);
-  process.exit(1);
-}
-if (!html.includes("Privacy AI Blind Router")) {
-  console.error("doctor: workbench HTML does not contain Privacy AI Blind Router");
-  process.exit(1);
-}
+python3 -c '
+import json, sys
+router = json.loads(sys.argv[1])
+tee = json.loads(sys.argv[2])
+vault = json.loads(sys.argv[3])
+html = sys.argv[4]
+if router.get("service") != "blind-router" or router.get("holdsPrivateKey") is not False or router.get("plaintextLogged") is not False:
+    print("doctor: router health is not a blind courier", json.dumps(router), file=sys.stderr)
+    raise SystemExit(1)
+if tee.get("service") != "tee-enclave-mock" or tee.get("holdsPrivateKey") is not True:
+    print("doctor: enclave health is unexpected", json.dumps(tee), file=sys.stderr)
+    raise SystemExit(1)
+if vault.get("service") != "kb-vault":
+    print("doctor: vault health is unexpected", json.dumps(vault), file=sys.stderr)
+    raise SystemExit(1)
+if "Privacy AI Blind Router" not in html:
+    print("doctor: workbench HTML does not contain Privacy AI Blind Router", file=sys.stderr)
+    raise SystemExit(1)
 ' "$router_health" "$tee_health" "$vault_health" "$web_html"
 
 if ! grep -q "Startup check passed: this process has no enclave private key" .run/router.log; then
