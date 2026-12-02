@@ -5,7 +5,7 @@ description: Drive the Privacy AI Blind Router commercial workbench at http://12
 
 # Verify Privacy AI Blind Router
 
-The primary surface is the commercial workbench, a Vite React app. The blind router (`:8640`) and tee-enclave-mock (`:8641`) are the services it calls. This skill launches the local Node stack from `./start.sh`, not Docker Compose. Compose uses the same ports; do not start it for a verification run.
+The primary surface is the commercial workbench, a Vite React app. The blind router (`:8640`) and tee-enclave-mock (`:8641`) are Python services. The workbench stays TypeScript because encryption runs in the browser. This skill launches the local stack from `./start.sh`, not Docker Compose. Compose uses the same ports; do not start it for a verification run.
 
 Only one instance can bind 4317, 8640, and 8641. If something else already owns them, stop and report that. Do not kill by process name, and do not `docker compose down` unless this run started Compose.
 
@@ -19,7 +19,7 @@ export USAGE_FILE="$PWD/.run/verify-usage.json"
 ./start.sh --detach
 ```
 
-`npm install` pulls Playwright, which the drive uses with the system Chrome channel (`channel: "chrome"`). `start.sh --detach` installs service dependencies if `node_modules` is missing, starts tee-enclave-mock, blind-router, and Vite, and writes `.run/instance.env` plus `.run/tee.pid`, `.run/router.pid`, `.run/frontend.pid`.
+`npm install` pulls Playwright, which the drive uses with the system Chrome channel (`channel: "chrome"`). `start.sh --detach` installs the Python virtualenvs for 8640 and 8641 when `fastapi` is missing, starts tee-enclave-mock, blind-router, kb-vault, and Vite, and writes `.run/instance.env` plus the four pid files.
 
 Ready means all three respond, not merely that a process exists:
 

@@ -146,7 +146,12 @@ try {
 }
 assert(streamRejected, "stream true is rejected");
 
-const verifier = path.join(root, "tee-enclave-mock/src/chutes/verify_evidence.py");
+const verifier = path.join(root, "tee-enclave-mock/src/tee_enclave/chutes/verify_evidence.py");
+const routerPython = fs.existsSync(path.join(root, "blind-router/.venv/bin/python"))
+  ? path.join(root, "blind-router/.venv/bin/python")
+  : pythonBin;
+const routerPath = path.join(root, "blind-router/src");
+const teePath = path.join(root, "tee-enclave-mock/src");
 const quoteB64 = Buffer.from(quote).toString("base64");
 const extracted = await run(pythonBin, [verifier], {}, JSON.stringify({ quote_b64: quoteB64, expected_report_data: expected, gpu_evidence: [] }));
 const parsed = JSON.parse(extracted.stdout);
@@ -197,25 +202,47 @@ const rsaBad = JSON.parse((await run(pythonBin, [verifier], {}, JSON.stringify({
 assert(rsaBad.rsa === "failed", "a bad RSA signature is a failure");
 
 const secret = "cpk_test-not-a-secret";
-const refused = await run("node", ["blind-router/src/index.js"], { CHUTES_API_KEY: secret, PORT: "0" });
+const refused = await run(routerPython, ["-c", "import blind_router.main"], {
+  PYTHONPATH: routerPath,
+  CHUTES_API_KEY: secret,
+  PORT: "0",
+});
 assert(refused.code === 1, "router exits when it sees a Chutes key");
 assert(!refused.stdout.includes(secret) && !refused.stderr.includes(secret), "router refusal does not log the key");
-const leaked = await run("node", ["blind-router/src/index.js"], { OTHER_VALUE: "prefix-cpk_hidden-suffix", PORT: "0" });
+const leaked = await run(routerPython, ["-c", "import blind_router.main"], {
+  PYTHONPATH: routerPath,
+  OTHER_VALUE: "prefix-cpk_hidden-suffix",
+  PORT: "0",
+});
 assert(leaked.code === 1 && !leaked.stderr.includes("cpk_hidden") && !leaked.stdout.includes("cpk_hidden"), "a cpk_ value in any variable is refused quietly");
 
 const ledgerDir = fs.mkdtempSync(path.join(os.tmpdir(), "pabr-anchor-"));
-process.env.ANCHOR_LEDGER = path.join(ledgerDir, "ledger.json");
-const { anchorCiphertextForward } = await import("../blind-router/src/anchor.js");
 const requestCiphertext = Buffer.from(sealed.blob).toString("base64");
 const responseCiphertext = Buffer.from(reply).toString("base64");
-const anchor = await anchorCiphertextForward({
-  forwardId: "11111111-2222-4333-8444-555555555555",
-  requestCiphertext,
-  responseCiphertext,
-  instanceId: "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee",
-  chuteId: "9ecb73cc-909b-5334-9cd8-74985945cff5",
-});
-const ledger = fs.readFileSync(process.env.ANCHOR_LEDGER, "utf8");
+const anchorProc = await run(
+  routerPython,
+  ["-c", `
+import json, os
+from blind_router.anchor import anchor_ciphertext_forward
+record = anchor_ciphertext_forward({
+  "forwardId": "11111111-2222-4333-8444-555555555555",
+  "requestCiphertext": os.environ["REQ_CT"],
+  "responseCiphertext": os.environ["RESP_CT"],
+  "instanceId": "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee",
+  "chuteId": "9ecb73cc-909b-5334-9cd8-74985945cff5",
+})
+print(json.dumps(record))
+`],
+  {
+    PYTHONPATH: routerPath,
+    ANCHOR_LEDGER: path.join(ledgerDir, "ledger.json"),
+    REQ_CT: requestCiphertext,
+    RESP_CT: responseCiphertext,
+  },
+);
+assert(anchorProc.code === 0, `python anchor exited ${anchorProc.code}: ${anchorProc.stderr.slice(0, 300)}`);
+const anchor = JSON.parse(anchorProc.stdout.trim().split("\n").pop());
+const ledger = fs.readFileSync(path.join(ledgerDir, "ledger.json"), "utf8");
 assert(!ledger.includes(canary) && !ledger.includes(requestCiphertext.slice(0, 48)), "ledger stores neither plaintext nor ciphertext");
 const record = chutesForwardRecord({
   forwardId: "11111111-2222-4333-8444-555555555555",
@@ -277,41 +304,25 @@ if (openedByPython.code !== 0) {
   assert(foreignReply.choices[0].message.content.includes(canary), "browser decrypts a kyber-py response");
 }
 
-process.env.TEE_PROVIDER = "chutes";
-process.env.MOCK_MODE = "true";
-const { isChutesProvider, resolveChannel, resolveInferenceMode } = await import("../tee-enclave-mock/src/mode.js");
-assert(isChutesProvider() && resolveChannel().channel === "chutes", "MOCK_MODE does not turn Chutes into the demo channel");
-assert(resolveInferenceMode().kind === "stub", "MOCK_MODE still forces the old adapters onto the stub");
-
-const { bindVerifiedInvocation, claimVerifiedInvocation, verifyChutesChannel } = await import("../tee-enclave-mock/src/chutes/session.js");
-const verifyRefused = await verifyChutesChannel("zz", ["kept-id", 12, null]);
-assert(verifyRefused.http === 400 && verifyRefused.body.verified === false, "an exclude list does not crash verify");
-const chute = "11111111-2222-4333-8444-555555555555";
-const instance = "47fad95b-1111-4111-8111-111111111111";
-const other = "00000000-0000-4000-8000-000000000099";
-const now = 1_700_000_000_000;
-assert(
-  bindVerifiedInvocation({ chuteId: chute, instanceId: instance, nonce: "nonce_token_ok", expiresAtMs: now + 60_000 }, now),
-  "a verified instance can be bound",
-);
-assert(claimVerifiedInvocation("other-chute", instance, now + 1000).reason === "missing", "another chute cannot use the binding");
-const claimed = claimVerifiedInvocation(chute, instance, now + 1000);
-assert(claimed.ok === true, "the bound nonce can be claimed once");
-assert(claimVerifiedInvocation(chute, instance, now + 1000).reason === "missing", "a claimed nonce is not reused");
-assert(
-  bindVerifiedInvocation({ chuteId: chute, instanceId: instance, nonce: "second_nonce_ok", expiresAtMs: now + 60_000 }, now),
-  "a fresh discovery can bind again",
-);
-assert(claimVerifiedInvocation(chute, instance, now + 31_000).reason === "expired", "the binding expires after 30s");
-assert(claimVerifiedInvocation(chute, other, now).reason === "missing", "an unattested instance is not forwarded");
-assert(
-  bindVerifiedInvocation({ chuteId: chute, instanceId: instance, nonce: "short_nonce_ok", expiresAtMs: now + 1000 }, now) === false,
-  "a nonce inside its last 5s is not bound",
-);
-assert(
-  bindVerifiedInvocation({ chuteId: chute, instanceId: instance, nonce: "bad nonce", expiresAtMs: now + 60_000 }, now) === false,
-  "a nonce the invoke header cannot carry is rejected",
-);
+const binding = await run(pythonBin, ["-m", "tee_enclave.chutes.selfcheck"], {
+  PYTHONPATH: teePath,
+  TEE_PROVIDER: "chutes",
+  MOCK_MODE: "true",
+});
+assert(binding.code === 0, `nonce binding self-check exited ${binding.code}: ${binding.stderr.slice(0, 300)}`);
+const row = JSON.parse(binding.stdout);
+assert(row.chutes === true && row.channel === "chutes", "MOCK_MODE does not turn Chutes into the demo channel");
+assert(row.kind === "stub", "MOCK_MODE still forces the old adapters onto the stub");
+assert(row.verifyHttp === 400 && row.verifyVerified === false, "an exclude list does not crash verify");
+assert(row.bound === true, "a verified instance can be bound");
+assert(row.otherChute === "missing", "another chute cannot use the binding");
+assert(row.claimed === true, "the bound nonce can be claimed once");
+assert(row.reclaim === "missing", "a claimed nonce is not reused");
+assert(row.rebound === true, "a fresh discovery can bind again");
+assert(row.expired === "expired", "the binding expires after 30s");
+assert(row.otherInstance === "missing", "an unattested instance is not forwarded");
+assert(row.shortWindow === false, "a nonce inside its last 5s is not bound");
+assert(row.badNonce === false, "a nonce the invoke header cannot carry is rejected");
 
 if (failed) {
   console.error(`${failed} assertion(s) failed`);

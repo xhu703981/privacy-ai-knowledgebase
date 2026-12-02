@@ -67,8 +67,20 @@ install_if_needed() {
   fi
 }
 
-install_if_needed blind-router
-install_if_needed tee-enclave-mock
+ensure_venv() {
+  local dir="$1"
+  if [[ ! -x "$dir/.venv/bin/python" ]]; then
+    echo "Installing the Python environment: $dir"
+    python3 -m venv "$dir/.venv"
+  fi
+  if ! "$dir/.venv/bin/python" -c "import fastapi, uvicorn" >/dev/null 2>&1; then
+    echo "Installing pinned Python packages: $dir"
+    "$dir/.venv/bin/pip" install -r "$dir/requirements.txt"
+  fi
+}
+
+ensure_venv blind-router
+ensure_venv tee-enclave-mock
 install_if_needed frontend
 
 if [[ ! -f "$PIN_FILE" || ! -f frontend/src/trust/pinned-trust.json ]]; then
@@ -112,7 +124,13 @@ VAULT_PID=$!
 echo "$VAULT_PID" > .run/vault.pid
 
 # The chain private key stays with the blind router. The enclave does not need it.
-setsid env -u CHAIN_PRIVATE_KEY -u CHAIN_RPC_URL node tee-enclave-mock/src/index.js >> .run/tee.log 2>&1 &
+setsid env -u CHAIN_PRIVATE_KEY -u CHAIN_RPC_URL \
+  PYTHONUNBUFFERED=1 \
+  PYTHONPATH="$ROOT/tee-enclave-mock/src" \
+  PORT="$PORT_TEE" \
+  PIN_FILE="$PIN_FILE" \
+  "$ROOT/tee-enclave-mock/.venv/bin/python" -m uvicorn tee_enclave.app:app --app-dir "$ROOT/tee-enclave-mock/src" --host 0.0.0.0 --port "$PORT_TEE" --log-level warning \
+  >> .run/tee.log 2>&1 &
 TEE_PID=$!
 echo "$TEE_PID" > .run/tee.pid
 
@@ -154,7 +172,10 @@ setsid env \
   CHAIN_PRIVATE_KEY="${CHAIN_PRIVATE_KEY:-}" \
   CHAIN_NAME="${CHAIN_NAME:-base-sepolia}" \
   CORS_ORIGIN="$CORS_ORIGIN" \
-  node blind-router/src/index.js >> .run/router.log 2>&1 &
+  PYTHONUNBUFFERED=1 \
+  PYTHONPATH="$ROOT/blind-router/src" \
+  "$ROOT/blind-router/.venv/bin/python" -m uvicorn blind_router.main:app --app-dir "$ROOT/blind-router/src" --host 0.0.0.0 --port "$PORT_ROUTER" --log-level warning \
+  >> .run/router.log 2>&1 &
 ROUTER_PID=$!
 echo "$ROUTER_PID" > .run/router.pid
 

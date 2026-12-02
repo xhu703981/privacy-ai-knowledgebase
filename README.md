@@ -2,7 +2,7 @@
 
 An employee asks a question in the workbench. The workbench retrieves passages from a local encrypted knowledge base, then encrypts the question and those passages before anything leaves the machine. The blind router checks the tenant, counts ciphertext bytes, and forwards the ciphertext. It cannot decrypt the body.
 
-The upstream in this build is `tee-enclave-mock` on port `8641`. With no model key it answers from a demo stub inside the mock enclave. `TEE_PROVIDER=chutes` is a separate channel. The workbench encrypts to a verified Chutes instance key, and `8641` only forwards ciphertext. A failed attestation opens the circuit breaker. Chutes mode does not fall back to the demo enclave key.
+`8640` and `8641` are Python. The workbench on `4317` stays TypeScript because encryption runs in the browser. `8642` is Python. The upstream in this build is `tee-enclave-mock` on port `8641`. With no model key it answers from a demo stub inside the mock enclave. `TEE_PROVIDER=chutes` is a separate channel. The workbench encrypts to a verified Chutes instance key, and `8641` only forwards ciphertext. A failed attestation opens the circuit breaker. Chutes mode does not fall back to the demo enclave key.
 
 `kb-vault` on port `8642` is the knowledge base. It boots locked. It keeps the data key only in memory while unlocked. It stores documents in SQLCipher plus AES-256-GCM blobs. It never calls an embedding or model API.
 
@@ -130,6 +130,6 @@ Without that directory the script exits `FAIL key-present` before Docker starts.
 
 The script resets `data/vault`, starts the four local processes, and prints PASS or FAIL for lock enforcement, the on-disk byte scan, PDF / DOCX / XLSX retrieval, the scanned-PDF rejection, workspace isolation, and a browser round trip. The browser round trip uses the mock enclave when no Chutes key is configured. It does not claim a live Chutes inference.
 
-`node scripts/chutes-verify.test.mjs` checks the Chutes decision gate, the ML-KEM request blob, and that the router exits when it sees a `cpk_` value without printing it. The Python half uses `tee-enclave-mock/.venv` when that interpreter exists. Create it with `python3 -m venv tee-enclave-mock/.venv && tee-enclave-mock/.venv/bin/pip install -r tee-enclave-mock/requirements.txt`. A synthetic quote is not a DCAP pass. The test prints the status `dcap-qvl` actually returns.
+`node scripts/chutes-verify.test.mjs` checks the Chutes decision gate, the ML-KEM request blob, and that the Python router exits when it sees a `cpk_` value without printing it. `python3 scripts/test_python_services.py` checks key refusal, ciphertext-only logs, attestation fail-closed, nonce binding, the 409 retry, and browser-compatible router and enclave bytes. Both use `tee-enclave-mock/.venv` and `blind-router/.venv` when those interpreters exist. Create them with `python3 -m venv <service>/.venv && <service>/.venv/bin/pip install -r <service>/requirements.txt`. A synthetic quote is not a DCAP pass. The test prints the status `dcap-qvl` actually returns.
 
 Screenshots from the vault drive are written to `evidence/kb-vault/`.

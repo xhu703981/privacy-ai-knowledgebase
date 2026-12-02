@@ -7,9 +7,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
+import { spawnSync } from "node:child_process";
 import { compareAnchor } from "../../../../shared/protocol.js";
-import { complete } from "../../../../tee-enclave-mock/src/adapters/inference.js";
-import { fetchRemoteAttestation } from "../../../../tee-enclave-mock/src/remote-attestation.js";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../../..");
 const web = "http://127.0.0.1:4317";
@@ -45,13 +44,29 @@ const envKeys = [
 ];
 const savedEnv = Object.fromEntries(envKeys.map((key) => [key, process.env[key]]));
 
+const venvPython = path.join(root, "tee-enclave-mock/.venv/bin/python");
+const pythonBin = process.env.PYTHON || (fs.existsSync(venvPython) ? venvPython : "python3");
+
+function probe(command, input) {
+  const proc = spawnSync(pythonBin, ["-m", "tee_enclave.probe", command], {
+    cwd: root,
+    input: input ? JSON.stringify(input) : "",
+    encoding: "utf8",
+    env: { ...process.env, PYTHONPATH: path.join(root, "tee-enclave-mock/src") },
+  });
+  if (proc.status !== 0) {
+    fail(proc.stderr?.slice(0, 400) || `${command} probe failed`);
+  }
+  return JSON.parse(proc.stdout);
+}
+
 let fallbackReport = "";
 try {
   process.env.MOCK_MODE = "true";
   process.env.TEE_PROVIDER = "openai-compatible";
   process.env.LLM_API_KEY = "sk-test-not-real";
   process.env.LLM_BASE_URL = "http://127.0.0.1:1/v1";
-  const forcedStub = await complete({
+  const forcedStub = probe("complete", {
     messages: [{ role: "user", content: "Hello" }],
     model: "deepseek-chat",
   });
@@ -64,7 +79,7 @@ try {
   delete process.env.PHALA_API_KEY;
   delete process.env.PHALA_BASE_URL;
   delete process.env.LLM_API_KEY;
-  const phala = await complete({
+  const phala = probe("complete", {
     messages: [{ role: "user", content: "What does the policy say?" }],
     model: "deepseek-chat",
   });
@@ -78,7 +93,7 @@ try {
   process.env.TEE_PROVIDER = "near-ai";
   delete process.env.NEAR_AI_API_KEY;
   delete process.env.NEAR_AI_BASE_URL;
-  const near = await complete({
+  const near = probe("complete", {
     messages: [{ role: "user", content: "What does the policy say?" }],
     model: "deepseek-chat",
   });
@@ -88,7 +103,7 @@ try {
 
   process.env.ATTESTATION_URL = "http://127.0.0.1:1/attestation";
   process.env.ATTESTATION_API_KEY = "not-a-real-key";
-  const remote = await fetchRemoteAttestation();
+  const remote = probe("remote");
   if (remote.status !== "fallback") {
     fail(`dead attestation URL returned ${remote.status}, expected fallback`);
   }

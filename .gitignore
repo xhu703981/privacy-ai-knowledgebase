@@ -2,6 +2,7 @@ node_modules/
 kb-vault/.venv/
 kb-vault/models/
 tee-enclave-mock/.venv/
+blind-router/.venv/
 **/__pycache__/
 dist/
 .env

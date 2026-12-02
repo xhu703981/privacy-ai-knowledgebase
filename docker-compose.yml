@@ -43,9 +43,9 @@ services:
       test:
         [
           "CMD",
-          "node",
-          "-e",
-          "fetch('http://127.0.0.1:8641/health').then((r)=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8641/health')",
         ]
       interval: 5s
       timeout: 4s
@@ -79,9 +79,9 @@ services:
       test:
         [
           "CMD",
-          "node",
-          "-e",
-          "fetch('http://127.0.0.1:8640/health').then((r)=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8640/health')",
         ]
       interval: 5s
       timeout: 4s

@@ -1,25 +1,19 @@
-FROM node:22-bookworm-slim
-# Keep the repo layout so src/index.js can resolve ../../shared to the same protocol.
-# Python packages are the attestation and ML-KEM tools used by 8641. They are not installed on the router.
+FROM python:3.12-slim-bookworm
 WORKDIR /app
 RUN printf 'Acquire::Retries "5";\nAcquire::http::Timeout "30";\nAcquire::https::Timeout "30";\nAcquire::ForceIPv4 "true";\n' > /etc/apt/apt.conf.d/99timeout \
   && apt-get update \
-  && apt-get install -y --no-install-recommends python3 python3-pip python3-venv ca-certificates \
-  && rm -rf /var/lib/apt/lists/*
+  && apt-get install -y --no-install-recommends ca-certificates \
+  && rm -rf /var/lib/apt/lists/* \
+  && useradd --create-home --uid 1000 app
 COPY tee-enclave-mock/requirements.txt /tmp/requirements.txt
-RUN python3 -m venv /opt/verifier \
-  && /opt/verifier/bin/pip install --no-cache-dir -r /tmp/requirements.txt \
-  && chmod -R a+rX /opt/verifier
-COPY tee-enclave-mock/package.json tee-enclave-mock/package-lock.json ./tee-enclave-mock/
-RUN cd tee-enclave-mock && npm ci --omit=dev
+RUN pip install --no-cache-dir -r /tmp/requirements.txt
 COPY tee-enclave-mock/src ./tee-enclave-mock/src
-COPY shared ./shared
 COPY trust ./trust
-ENV NODE_ENV=production
+ENV PYTHONUNBUFFERED=1
+ENV PYTHONDONTWRITEBYTECODE=1
+ENV PYTHONPATH=/app/tee-enclave-mock/src
 ENV PORT=8641
 ENV PIN_FILE=/app/trust/pinned-public.json
-ENV PYTHON=/opt/verifier/bin/python
-WORKDIR /app/tee-enclave-mock
+USER app
 EXPOSE 8641
-USER node
-CMD ["node", "src/index.js"]
+CMD ["python", "-m", "uvicorn", "tee_enclave.app:app", "--host", "0.0.0.0", "--port", "8641", "--log-level", "warning"]

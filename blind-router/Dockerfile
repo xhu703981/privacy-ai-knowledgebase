@@ -1,16 +1,16 @@
-FROM node:22-alpine
-# Keep the repo layout so src/anchor.js can resolve ../../shared to the same digest helpers.
+FROM python:3.12-slim-bookworm
 WORKDIR /app
-COPY blind-router/package.json blind-router/package-lock.json ./blind-router/
-RUN cd blind-router && npm ci --omit=dev
+RUN useradd --create-home --uid 1000 app \
+  && mkdir -p /data && chown app:app /data
+COPY blind-router/requirements.txt /tmp/requirements.txt
+RUN pip install --no-cache-dir -r /tmp/requirements.txt
 COPY blind-router/src ./blind-router/src
-COPY shared ./shared
-RUN mkdir -p /data && chown node:node /data
-ENV NODE_ENV=production
+ENV PYTHONUNBUFFERED=1
+ENV PYTHONDONTWRITEBYTECODE=1
+ENV PYTHONPATH=/app/blind-router/src
 ENV PORT=8640
 ENV USAGE_FILE=/data/usage.json
 ENV ANCHOR_LEDGER=/data/anchor-ledger.json
-WORKDIR /app/blind-router
-USER node
+USER app
 EXPOSE 8640
-CMD ["node", "src/index.js"]
+CMD ["python", "-m", "uvicorn", "blind_router.main:app", "--host", "0.0.0.0", "--port", "8640", "--log-level", "warning"]
