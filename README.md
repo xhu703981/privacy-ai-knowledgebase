@@ -1,10 +1,10 @@
 # Privacy AI Blind Router
 
-An employee asks a question in the browser. The browser retrieves passages from a local encrypted knowledge base, then encrypts the question and those passages before anything leaves the machine. The blind router checks the tenant, counts ciphertext bytes, and forwards the ciphertext. It cannot decrypt it.
+An employee asks a question in the workbench. The workbench retrieves passages from a local encrypted knowledge base, then encrypts the question and those passages before anything leaves the machine. The blind router checks the tenant, counts ciphertext bytes, and forwards the ciphertext. It cannot decrypt the body.
 
-The upstream in this build is `tee-enclave-mock` on port `8641`. With no model key it answers from a demo stub inside the mock enclave. `TEE_PROVIDER=chutes` is a separate channel: the browser encrypts to a verified Chutes instance key, and `8641` only forwards ciphertext. A failed attestation opens the circuit breaker. Chutes mode does not fall back to the demo enclave key.
+The upstream in this build is `tee-enclave-mock` on port `8641`. With no model key it answers from a demo stub inside the mock enclave. `TEE_PROVIDER=chutes` is a separate channel. The workbench encrypts to a verified Chutes instance key, and `8641` only forwards ciphertext. A failed attestation opens the circuit breaker. Chutes mode does not fall back to the demo enclave key.
 
-`kb-vault` on port `8642` is the knowledge base. It boots locked, keeps the data key only in memory while unlocked, and stores documents in SQLCipher plus AES-256-GCM blobs. It never calls an embedding or model API.
+`kb-vault` on port `8642` is the knowledge base. It boots locked. It keeps the data key only in memory while unlocked. It stores documents in SQLCipher plus AES-256-GCM blobs. It never calls an embedding or model API.
 
 v1 is `stream: false` end to end.
 
@@ -14,13 +14,14 @@ v1 is `stream: false` end to end.
 Workbench :4317
   Unlock the vault, pick a workspace, retrieve top-K passages from :8642
   Encrypt with the verified enclave or Chutes public key
-        │  ciphertext only
-        ▼
+          │  ciphertext only
+          ▼
 Blind router :8640
   Check the tenant key. Count ciphertext bytes.
   No private key. No decryption. Forward the body unchanged.
   Anchor a SHA-256 digest. The ledger has no plaintext and no ciphertext bytes.
-        ▼
+          │
+          ▼
 tee-enclave-mock :8641
   Mock channel: decrypt, answer, re-encrypt, sign a receipt.
   Chutes channel: verify evidence first, then forward ciphertext. Do not decrypt.
@@ -28,7 +29,7 @@ tee-enclave-mock :8641
 
 Hardware attestation does not pass through the blind router. In the demo channel the workbench fetches `/v1/attestation` and checks the pinned public key. If that check fails, the badge turns red and the question box stays disabled.
 
-In the Chutes channel the browser generates a 64-character hex nonce and posts it to `8641 /v1/chutes/verify`. The adapter checks `confidential_compute === true`, then Intel TDX DCAP, TD debug, `report_data`, NVIDIA GPU attestation, and the RSA key-possession signature. The browser recomputes `report_data` from the quote bytes. The green badge stays off until every check passes. There is no fallback to the mock-v1 key while Chutes mode is on.
+In the Chutes channel the workbench generates a 64-character hex nonce and posts it to `8641 /v1/chutes/verify`. The adapter checks `confidential_compute === true`, then Intel TDX DCAP, the TD debug bit, `report_data`, NVIDIA GPU attestation, and the RSA key-possession signature. The workbench recomputes `report_data` from the quote bytes. The green badge stays off until every check passes. There is no fallback to the mock-v1 key while Chutes mode is on.
 
 ## Ports
 
@@ -64,7 +65,7 @@ Compose starts the workbench, the blind router, the mock enclave, and the vault.
 
 Open http://127.0.0.1:4317. Create the vault with a passphrase, unlock it, choose General, Legal, or Finance, and upload a PDF, DOCX, XLSX, or TXT file. A scanned PDF with no extractable text is rejected and is not indexed. Ask a question. The answer shows a source tag such as `acme-policy.pdf · p. 2`. `[Verified E2EE]` opens the audit drawer, including the retrieval mode, chunk filename, location, `chunk_sha256`, and the BM25, semantic, and fused scores that were encrypted for that turn.
 
-While the vault is locked, a question is not sent and the browser does not search a local copy of the documents.
+While the vault is locked, a question is not sent and the workbench does not search a local copy of the documents.
 
 ## Vault
 
@@ -74,7 +75,7 @@ Original files are AES-256-GCM blobs under `data/vault/blobs/`, named by id. Chu
 
 ## Blind router
 
-The router refuses to start if it sees `TEE_KEY_SEED`, `TEE_PRIVATE_KEY`, `LLM_API_KEY`, `PHALA_API_KEY`, `NEAR_AI_API_KEY`, `CHUTES_API_KEY`, `CHUTES_KEY`, `CHUTES_API_TOKEN`, `CHUTES_KEY_DIR`, or any environment value containing `cpk_`. It logs a ciphertext prefix only. The anchor ledger stores digests.
+The router refuses to start if it sees `TEE_KEY_SEED`, `TEE_PRIVATE_KEY`, `LLM_API_KEY`, `OPENAI_API_KEY`, `PHALA_API_KEY`, `NEAR_AI_API_KEY`, `CHUTES_API_KEY`, `CHUTES_KEY`, `CHUTES_API_TOKEN`, `CHUTES_KEY_DIR`, or any environment value containing `cpk_`. It logs a ciphertext prefix only. The anchor ledger stores digests.
 
 The demo tenant key `sk-demo-blind-router` is not a model key. The workbench reads it from `frontend/public/config.json` and does not show it.
 
@@ -84,9 +85,9 @@ The default `TEE_PROVIDER` is `mock`. A Chutes launch is opt-in.
 
 Set `TEE_PROVIDER=chutes` only on `8641`. Put the key in `CHUTES_API_KEY` or in `CHUTES_KEY_DIR/api-key` (for example `/home/xhu70/chutes-key/api-key`). Do not commit that file. Do not put the key on `8640` or `8642`.
 
-The documented model for that channel is `google/gemma-4-31B-turbo-TEE`, chute id `42ee92ba-a537-5a73-8741-876067750db7`. It is the lowest-priced catalog model that has live end-to-end instances and `confidential_compute: true` ($0.12 in and $0.37 out per 1M tokens). Instance ids change. Do not pin them. A name that contains TEE is not enough; the catalog flag has to be true. If `CHUTES_CHUTE_ID` is set and it does not match the catalog, `8641` stops.
+The documented model for that channel is `google/gemma-4-31B-turbo-TEE`, chute id `42ee92ba-a537-5a73-8741-876067750db7`. It is the lowest-priced catalog model that has live end-to-end instances and `confidential_compute: true` ($0.12 in and $0.37 out per 1M tokens). Instance ids change. Do not pin them. A name that contains TEE is not enough. The catalog flag has to be true. If `CHUTES_CHUTE_ID` is set and it does not match the catalog, `8641` stops.
 
-A live proof of this model returned Intel DCAP `UpToDate` with no advisories (`dcap-qvl` 0.7.1), the debug bit off, `report_data[:32]` equal to `SHA256(nonce + pubkey)`, an NVIDIA NRAS pass (`nv-attestation-sdk` 2.7.3), a verified RSA-PKCS1v15-SHA256 signature over `attested_body`, and one HTTP 200 on `/e2e/invoke`. The decrypted output was the canary. `kyber-py` 1.2.0 (`kyber_py.ml_kem.ML_KEM_768`) is the Python ML-KEM backend. `pqcrypto` 1.0.0 does not import. The NVIDIA SDK may print an end-of-support warning; that warning is not treated as a pass or a failure.
+A live proof of this model returned Intel DCAP `UpToDate` with no advisories (`dcap-qvl` 0.7.1), the debug bit off, `report_data[:32]` equal to `SHA256(nonce + pubkey)`, an NVIDIA NRAS pass (`nv-attestation-sdk` 2.7.3), a verified RSA-PKCS1v15-SHA256 signature over `attested_body`, and one HTTP 200 on `/e2e/invoke`. The decrypted output was the canary. `kyber-py` 1.2.0 (`kyber_py.ml_kem.ML_KEM_768`) is the Python ML-KEM backend. `pqcrypto` 1.0.0 does not import. The NVIDIA SDK may print an end-of-support warning. That warning is not treated as a pass or a failure.
 
 The `8641` image installs `dcap-qvl`, `nv-attestation-sdk`, `kyber-py`, and `cryptography`. If a check does not run, or any check fails, the badge stays on the circuit breaker and the demo enclave key is not used.
 
@@ -105,7 +106,7 @@ export CHUTES_KEY_DIR=/home/xhu70/chutes-key
 docker compose -f docker-compose.yml -f docker-compose.chutes.yml up --build
 ```
 
-One live check through the browser, the router, `8641`, and Chutes:
+One live check through the workbench, the router, `8641`, and Chutes:
 
 ```bash
 export CHUTES_KEY_DIR=/home/xhu70/chutes-key
