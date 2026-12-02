@@ -125,7 +125,10 @@ function publicBody(extra) {
   };
 }
 
-export async function verifyChutesChannel(attestationNonce) {
+export async function verifyChutesChannel(attestationNonce, excludeInstanceIds = []) {
+  const exclude = new Set(
+    (Array.isArray(excludeInstanceIds) ? excludeInstanceIds : []).filter((id) => typeof id === "string"),
+  );
   if (!/^[0-9a-f]{64}$/.test(String(attestationNonce || ""))) {
     return { http: 400, body: publicBody({ reason: "bad-nonce", attestationNonce: "" }) };
   }
@@ -217,9 +220,6 @@ export async function verifyChutesChannel(attestationNonce) {
     evidence.evidence
       .filter((item) => item && typeof item.instance_id === "string")
       .map((item) => [item.instance_id, item]),
-  );
-  const exclude = new Set(
-    (Array.isArray(body?.excludeInstanceIds) ? body.excludeInstanceIds : []).filter((id) => typeof id === "string"),
   );
   const instances = [];
   const attestStarted = Date.now();

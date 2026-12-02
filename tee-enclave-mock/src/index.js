@@ -216,8 +216,21 @@ app.post("/v1/chutes/verify", async (req, res) => {
     res.status(409).json({ error: "chutes_disabled" });
     return;
   }
-  const result = await verifyChutesChannel(req.body?.attestationNonce);
-  res.status(result.http).json(result.body);
+  try {
+    const result = await verifyChutesChannel(req.body?.attestationNonce, req.body?.excludeInstanceIds);
+    res.status(result.http).json(result.body);
+  } catch (error) {
+    const name = error instanceof Error ? error.name : "Error";
+    console.error(`[TEE][CHUTES] verify failed name=${name}`);
+    res.status(500).json({
+      provider: "chutes",
+      stream: false,
+      verified: false,
+      confidentialCompute: false,
+      reason: "verify-failed",
+      instances: [],
+    });
+  }
 });
 
 app.post("/v1/chutes/invoke", async (req, res) => {
@@ -225,8 +238,14 @@ app.post("/v1/chutes/invoke", async (req, res) => {
     res.status(409).json({ error: "chutes_disabled" });
     return;
   }
-  const result = await invokeChutesCiphertext(req.body || {});
-  res.status(result.http).json(result.body);
+  try {
+    const result = await invokeChutesCiphertext(req.body || {});
+    res.status(result.http).json(result.body);
+  } catch (error) {
+    const name = error instanceof Error ? error.name : "Error";
+    console.error(`[TEE][CHUTES] invoke failed name=${name}`);
+    res.status(500).json({ error: "invoke-failed" });
+  }
 });
 
 app.post("/v1/inference", async (req, res) => {

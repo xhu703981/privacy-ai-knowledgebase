@@ -32,7 +32,15 @@ on_pipe() {
   print_exit
   exit 141
 }
-trap print_exit EXIT
+cleanup_and_exit() {
+  set +e
+  set +u
+  if [[ -n "${FIXTURE_DIR:-}" ]]; then
+    rm -rf "$FIXTURE_DIR"
+  fi
+  print_exit
+}
+trap cleanup_and_exit EXIT
 trap 'EXIT_STATUS=1; exit 130' INT
 trap 'EXIT_STATUS=1; exit 143' TERM
 trap 'EXIT_STATUS=1; exit 129' HUP
@@ -101,7 +109,6 @@ if [[ ! -x "$PY" ]]; then
   "$PY" -m pip install -r "$ROOT/kb-vault/requirements.txt"
 fi
 FIXTURE_DIR="$(mktemp -d)"
-trap 'rm -rf "$FIXTURE_DIR"' EXIT
 CHUTES_LIVE_CANARY="$CANARY" CLAUSE_TEXT="$CLAUSE" FIXTURE_DIR="$FIXTURE_DIR" "$PY" - <<'PY'
 import os
 from pathlib import Path

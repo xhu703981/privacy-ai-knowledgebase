@@ -283,7 +283,9 @@ const { isChutesProvider, resolveChannel, resolveInferenceMode } = await import(
 assert(isChutesProvider() && resolveChannel().channel === "chutes", "MOCK_MODE does not turn Chutes into the demo channel");
 assert(resolveInferenceMode().kind === "stub", "MOCK_MODE still forces the old adapters onto the stub");
 
-const { bindVerifiedInvocation, claimVerifiedInvocation } = await import("../tee-enclave-mock/src/chutes/session.js");
+const { bindVerifiedInvocation, claimVerifiedInvocation, verifyChutesChannel } = await import("../tee-enclave-mock/src/chutes/session.js");
+const verifyRefused = await verifyChutesChannel("zz", ["kept-id", 12, null]);
+assert(verifyRefused.http === 400 && verifyRefused.body.verified === false, "an exclude list does not crash verify");
 const chute = "11111111-2222-4333-8444-555555555555";
 const instance = "47fad95b-1111-4111-8111-111111111111";
 const other = "00000000-0000-4000-8000-000000000099";
