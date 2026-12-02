@@ -100,8 +100,6 @@ class Vault:
         with self._lock:
             if not self.meta_path.is_file():
                 raise VaultError("not-initialized", 409)
-            if self._conn is not None:
-                return self._status_unlocked()
             meta = json.loads(self.meta_path.read_text("utf-8"))
             salt = base64.b64decode(meta["salt"])
             nonce = base64.b64decode(meta["wrapNonce"])
@@ -111,6 +109,9 @@ class Vault:
                 dek = unwrap_dek(kek, nonce, wrapped)
             except Exception as exc:
                 raise VaultError("bad-passphrase", 401) from exc
+            if self._conn is not None and self._dek is not None:
+                zeroize(dek)
+                return self._status_unlocked()
             try:
                 self._open(dek)
                 self._conn.execute("SELECT count(*) FROM sqlite_master").fetchone()

@@ -45,6 +45,13 @@ try {
     null,
     { timeout: 20000 },
   );
+  const vaultCalls = [];
+  page.on("request", (request) => {
+    const url = request.url();
+    if (!url.includes(":8642/")) return;
+    if (/\/(health|vault\/status|vault\/init|vault\/unlock)(?:\?|$)/.test(url)) return;
+    vaultCalls.push({ url, authorization: request.headers().authorization || "" });
+  });
   await page.getByTestId("vault-status").waitFor();
   await page.getByTestId("workspace-select").waitFor();
   const idleStatus = await page.getByTestId("vault-status").innerText();
@@ -58,6 +65,10 @@ try {
     await page.getByTestId("vault-unlock").click();
   }
   await page.getByTestId("vault-lock").waitFor({ timeout: 20000 });
+  const stored = await page.evaluate(() => ({ local: Object.keys(localStorage), session: Object.keys(sessionStorage) }));
+  if (stored.local.length || stored.session.length) {
+    throw new Error("the vault session was written to browser storage");
+  }
   await page.getByRole("button", { name: "Close vault" }).click();
   await page.getByTestId("workspace-select").selectOption("legal");
   await page.waitForFunction(() => document.querySelector("#workspace-select")?.value === "legal");
@@ -85,8 +96,11 @@ try {
   const shaOk = /^[0-9a-f]{64}$/.test(sha) && drawer.includes(sha);
   const routerOk = !routerLog.includes(canary) && routerLog.includes("[BLIND-ROUTER][CIPHERTEXT-ONLY]") && !wire.includes(canary);
   const ledgerOk = !ledger.includes(canary);
-  const e2eOk = answerOk && sourceOk && shaOk && routerOk && ledgerOk;
-  report(e2eOk, "6-e2e-blind-routing", `answer=${answerOk} source=${sourceOk} sha=${shaOk} router=${routerOk} ledger=${ledgerOk}`);
+  const vaultAuthOk =
+    vaultCalls.length > 0 &&
+    vaultCalls.every((call) => call.authorization.startsWith("Bearer ") && !call.url.includes("token="));
+  const e2eOk = answerOk && sourceOk && shaOk && routerOk && ledgerOk && vaultAuthOk;
+  report(e2eOk, "6-e2e-blind-routing", `answer=${answerOk} source=${sourceOk} sha=${shaOk} router=${routerOk} ledger=${ledgerOk} vaultAuth=${vaultAuthOk}`);
   console.log("e2e channel: mock enclave. No Chutes API key is present, so live Chutes inference was not run.");
   console.log(`idle vault status: ${idleStatus.replace(/\n/g, " | ")}`);
 

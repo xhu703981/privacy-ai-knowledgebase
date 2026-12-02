@@ -54,6 +54,7 @@ CLAUSE_MARKERS = (
 TOKEN = re.compile(r"[A-Za-z0-9]+(?:[-_][A-Za-z0-9]+)*")
 
 failures = 0
+SESSION = {"token": ""}
 
 
 def re_tokens(text: str) -> list[str]:
@@ -213,24 +214,59 @@ def report(ok: bool, name: str, detail: str = "") -> None:
         failures += 1
 
 
-def request(method: str, path: str, payload: dict | None = None, raw: bytes | None = None, headers: dict | None = None):
+def header_value(headers: dict, name: str) -> str:
+    for key, value in headers.items():
+        if key.lower() == name.lower():
+            return str(value)
+    return ""
+
+
+def exposes_documents(body: object) -> bool:
+    blob = json.dumps(body)
+    if "CANARY" in blob or "acme-policy" in blob or "acme-contract" in blob or "q4-budget" in blob:
+        return True
+    if isinstance(body, dict) and (body.get("documents") or body.get("chunks") or body.get("workspaces")):
+        return True
+    return False
+
+
+def _decode_body(text: str):
+    if not text:
+        return None
+    try:
+        return json.loads(text)
+    except json.JSONDecodeError:
+        return {"raw": text}
+
+
+def exchange(
+    method: str,
+    path: str,
+    payload: dict | None = None,
+    raw: bytes | None = None,
+    headers: dict | None = None,
+    auth: bool = True,
+):
     data = raw if raw is not None else (None if payload is None else json.dumps(payload).encode())
     req = urllib.request.Request(VAULT + path, data=data, method=method)
-    if payload is not None and raw is None:
-        req.add_header("Content-Type", "application/json")
-    for key, value in (headers or {}).items():
+    merged = dict(headers or {})
+    if payload is not None and raw is None and "Content-Type" not in merged:
+        merged["Content-Type"] = "application/json"
+    if auth and SESSION["token"] and "Authorization" not in merged:
+        merged["Authorization"] = f"Bearer {SESSION['token']}"
+    for key, value in merged.items():
         req.add_header(key, value)
     try:
         with urllib.request.urlopen(req, timeout=120) as response:
-            body = response.read()
-            return response.status, json.loads(body.decode() or "null")
+            text = response.read().decode()
+            return response.status, dict(response.headers), _decode_body(text)
     except urllib.error.HTTPError as exc:
-        text = exc.read().decode()
-        try:
-            parsed = json.loads(text) if text else {}
-        except json.JSONDecodeError:
-            parsed = {"raw": text}
-        return exc.code, parsed
+        return exc.code, dict(exc.headers), _decode_body(exc.read().decode())
+
+
+def request(method: str, path: str, payload: dict | None = None, raw: bytes | None = None, headers: dict | None = None, auth: bool = True):
+    status, _headers, body = exchange(method, path, payload, raw, headers, auth)
+    return status, body
 
 
 def upload(workspace_id: str, filename: str, raw: bytes):
@@ -321,9 +357,20 @@ def refuse_model_key() -> None:
     report(ok, "startup-refuses-model-key", combined[-240:].replace("\n", " "))
 
 
+def compose_binds_loopback() -> bool:
+    compose = (ROOT / "docker-compose.yml").read_text()
+    chutes = (ROOT / "docker-compose.chutes.yml").read_text()
+    tee = '127.0.0.1:${TEE_PORT:-8641}:8641' in compose
+    vault = '127.0.0.1:${VAULT_PORT:-8642}:8642' in compose
+    router_still_open = '"${ROUTER_PORT:-8640}:8640"' in compose and "127.0.0.1:${ROUTER_PORT" not in compose
+    chutes_republish = "8641:8641" in chutes or "8642:8642" in chutes
+    return tee and vault and router_still_open and not chutes_republish
+
+
 def main() -> int:
     files = build_fixtures()
     refuse_model_key()
+    report(compose_binds_loopback(), "12-compose-loopback", "8641 and 8642 must publish on 127.0.0.1")
 
     status, body = request("POST", "/retrieve", {"workspace_id": "legal", "query": "policy", "top_k": 4})
     locked_before = status == 423
@@ -341,10 +388,19 @@ def main() -> int:
     after_init, _ = request("POST", "/retrieve", {"workspace_id": "legal", "query": "policy", "top_k": 4})
     locked_before = locked_before and after_init == 423
 
-    unlock_status, unlock_body = request("POST", "/vault/unlock", {"passphrase": PASSPHRASE})
-    if unlock_status != 200 or unlock_body.get("unlocked") is not True:
-        report(False, "1-lock-enforcement", f"unlock failed: {unlock_status} {unlock_body}")
+    unlock_status, unlock_body = request("POST", "/vault/unlock", {"passphrase": PASSPHRASE}, auth=False)
+    token = ""
+    if isinstance(unlock_body, dict):
+        token = str(unlock_body.pop("token", "") or "")
+    SESSION["token"] = token
+    if unlock_status != 200 or unlock_body.get("unlocked") is not True or len(token) < 16:
+        report(False, "1-lock-enforcement", f"unlock failed: {unlock_status} unlocked={unlock_body.get('unlocked') if isinstance(unlock_body, dict) else None}")
         return 1
+    bare_retrieve, bare_retrieve_body = request(
+        "POST", "/retrieve", {"workspace_id": "legal", "query": "policy", "top_k": 4}, auth=False
+    )
+    bare_docs, bare_docs_body = request("GET", "/documents?workspace_id=legal", auth=False)
+    query_token, query_token_body = request("GET", f"/documents?workspace_id=legal&token={token}", auth=False)
 
     before_docs, before_body = request("GET", "/documents?workspace_id=legal")
     before_count = len(before_body.get("documents", [])) if before_docs == 200 else -1
@@ -458,9 +514,94 @@ def main() -> int:
     offline_ok, offline_detail = offline_embed_probe()
     reindex_ok, reindex_detail = reindex_probe()
 
+    held_token = SESSION["token"]
+    listed_code, listed_body = request("GET", "/documents?workspace_id=legal", auth=False)
+    retrieved_code, retrieved_body = request(
+        "POST", "/retrieve", {"workspace_id": "legal", "query": CANARIES[0], "top_k": 4}, auth=False
+    )
+    no_token_ok = (
+        bare_retrieve == 401
+        and bare_docs == 401
+        and query_token == 401
+        and listed_code == 401
+        and retrieved_code == 401
+        and not any(exposes_documents(item) for item in (bare_retrieve_body, bare_docs_body, query_token_body, listed_body, retrieved_body))
+    )
+
+    health_code, health_headers, health_body = exchange("GET", "/health", auth=False)
+    health_public = (
+        health_code == 200
+        and isinstance(health_body, dict)
+        and set(health_body) == {"ok", "service", "unlocked", "initialized"}
+        and health_body.get("service") == "kb-vault"
+        and not exposes_documents(health_body)
+    )
+    foreign_code, foreign_headers, foreign_body = exchange(
+        "OPTIONS",
+        "/retrieve",
+        headers={
+            "Origin": "http://evil.example",
+            "Access-Control-Request-Method": "POST",
+            "Access-Control-Request-Headers": "authorization,content-type",
+        },
+        auth=False,
+    )
+    foreign_allow = header_value(foreign_headers, "Access-Control-Allow-Origin")
+    own_code, own_headers, _own_body = exchange(
+        "OPTIONS",
+        "/retrieve",
+        headers={
+            "Origin": "http://127.0.0.1:4317",
+            "Access-Control-Request-Method": "POST",
+            "Access-Control-Request-Headers": "authorization,content-type",
+        },
+        auth=False,
+    )
+    own_allow = header_value(own_headers, "Access-Control-Allow-Origin")
+    own_headers_allow = header_value(own_headers, "Access-Control-Allow-Headers").lower()
+    cors_ok = (
+        foreign_allow not in {"*", "http://evil.example"}
+        and not exposes_documents(foreign_body)
+        and own_code == 200
+        and own_allow == "http://127.0.0.1:4317"
+        and "authorization" in own_headers_allow
+        and header_value(own_headers, "Access-Control-Allow-Credentials") == ""
+    )
+    host_code, _host_headers, host_body = exchange(
+        "POST",
+        "/retrieve",
+        {"workspace_id": "legal", "query": CANARIES[0], "top_k": 4},
+        headers={"Host": "rebinding.example"},
+        auth=True,
+    )
+    host_ok = host_code == 400 and not exposes_documents(host_body) and health_public
+    report(no_token_ok, "9-session-token", f"bare={bare_retrieve}/{bare_docs} listed={listed_code} retrieved={retrieved_code}")
+    report(cors_ok and host_ok, "11-cors-and-host", f"foreign={foreign_code}:{foreign_allow or '-'} own={own_code}:{own_allow or '-'} host={host_code} health={health_code}")
+
     lock_status, lock_body = request("POST", "/vault/lock")
-    relock_code, _ = request("POST", "/retrieve", {"workspace_id": "finance", "query": CANARIES[3], "top_k": 4})
-    list_code, _ = request("GET", "/documents")
+    SESSION["token"] = ""
+    relock_code, _ = request("POST", "/retrieve", {"workspace_id": "finance", "query": CANARIES[3], "top_k": 4}, auth=False)
+    list_code, _ = request("GET", "/documents", auth=False)
+    stale_code, stale_body = request(
+        "POST",
+        "/retrieve",
+        {"workspace_id": "finance", "query": CANARIES[3], "top_k": 4},
+        headers={"Authorization": f"Bearer {held_token}"},
+        auth=False,
+    )
+    stale_list, stale_list_body = request(
+        "GET",
+        "/documents",
+        headers={"Authorization": f"Bearer {held_token}"},
+        auth=False,
+    )
+    locked_token_ok = (
+        stale_code == 423
+        and stale_list == 423
+        and not exposes_documents(stale_body)
+        and not exposes_documents(stale_list_body)
+    )
+    report(locked_token_ok, "10-locked-token", f"retrieve={stale_code} list={stale_list}")
     lock_ok = locked_before and lock_status == 200 and lock_body.get("unlocked") is False and relock_code == 423 and list_code == 423
 
     leaked = []

@@ -35,6 +35,7 @@ Preconditions:
 ## Gotchas
 
 - A locked vault must not search documents in the browser. The question stays on the page and nothing is posted to 8640.
+- After unlock, the workbench keeps the vault session token in memory and sends `Authorization: Bearer` on retrieve, documents, workspaces, and lock. It is not stored in localStorage or sessionStorage, and it is not put in the query string. Lock clears it. `/health` stays public and returns only `ok`, `service`, `unlocked`, and `initialized`.
 - A scanned PDF returns `scanned_pdf_unsupported` and adds no document.
 - `CANARY-FINANCE-5501` uploaded to Finance must return no hits when the query workspace is Legal.
 - Deleting a document uses the button inside `[data-testid="vault-doc"]`. The file is removed from the encrypted database and the blob directory.

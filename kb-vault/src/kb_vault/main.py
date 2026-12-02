@@ -2,13 +2,20 @@
 
 from __future__ import annotations
 
+import hashlib
+import hmac
 import logging
 import os
+import secrets
 from pathlib import Path
+from typing import Annotated
 
-from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
+from starlette.middleware.base import BaseHTTPMiddleware
+from starlette.requests import Request
+from starlette.responses import JSONResponse
 
 from .ingest import ScannedPdfUnsupported, parse_upload
 from .retrieve import rank_chunks, retrieval_method
@@ -27,13 +34,46 @@ def _root() -> Path:
 
 
 vault = Vault(_root())
+_session_token: str | None = None
+WORKBENCH_ORIGIN = "http://127.0.0.1:4317"
+
+
+def _loopback_ports() -> set[str]:
+    ports: set[str] = set()
+    for name in ("PORT", "VAULT_PUBLISHED_PORT"):
+        value = os.environ.get(name, "").strip()
+        if value.isdigit():
+            ports.add(value)
+    if not ports:
+        ports.add("8642")
+    return ports
+
+
+def _allowed_hosts() -> set[str]:
+    hosts: set[str] = set()
+    for port in _loopback_ports():
+        hosts.add(f"127.0.0.1:{port}")
+        hosts.add(f"localhost:{port}")
+    return hosts
+
+
+class LoopbackHostMiddleware(BaseHTTPMiddleware):
+    async def dispatch(self, request: Request, call_next):
+        host = request.headers.get("host", "").strip().lower()
+        if host not in _allowed_hosts():
+            return JSONResponse(status_code=400, content={"detail": {"error": "bad-host"}})
+        return await call_next(request)
+
+
 app = FastAPI(title="kb-vault", docs_url=None, redoc_url=None, openapi_url=None)
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_origins=[WORKBENCH_ORIGIN],
+    allow_methods=["GET", "POST", "DELETE", "OPTIONS"],
+    allow_headers=["Authorization", "Content-Type"],
+    allow_credentials=False,
 )
+app.add_middleware(LoopbackHostMiddleware)
 
 MAX_BYTES = 20 * 1024 * 1024
 
@@ -60,6 +100,43 @@ def _locked() -> HTTPException:
     return HTTPException(status_code=423, detail={"error": "locked", "message": "The vault is locked."})
 
 
+def _presented_token(authorization: str | None) -> str:
+    if not authorization:
+        return ""
+    scheme, _, value = authorization.partition(" ")
+    if scheme.lower() != "bearer":
+        return ""
+    return value.strip()
+
+
+def _token_ok(authorization: str | None) -> bool:
+    presented = _presented_token(authorization)
+    expected = _session_token or ""
+    matched = hmac.compare_digest(
+        hashlib.sha256(presented.encode("utf-8")).digest(),
+        hashlib.sha256(expected.encode("utf-8")).digest(),
+    )
+    return bool(expected) and matched
+
+
+def _require_session(authorization: Annotated[str | None, Header()] = None) -> None:
+    if not vault.status()["unlocked"]:
+        raise _locked()
+    if not _token_ok(authorization):
+        raise HTTPException(status_code=401, detail={"error": "unauthorized"})
+
+
+def _issue_token() -> str:
+    global _session_token
+    _session_token = secrets.token_urlsafe(32)
+    return _session_token
+
+
+def _clear_token() -> None:
+    global _session_token
+    _session_token = None
+
+
 @app.get("/health")
 def health():
     state = vault.status()
@@ -82,18 +159,22 @@ def vault_init(body: PassphraseBody):
 @app.post("/vault/unlock")
 def vault_unlock(body: PassphraseBody):
     try:
-        return vault.unlock(body.passphrase)
+        state = vault.unlock(body.passphrase)
     except VaultError as exc:
         raise _http(exc) from exc
+    return {**state, "token": _issue_token()}
 
 
 @app.post("/vault/lock")
-def vault_lock():
-    return vault.lock()
+def vault_lock(_auth: None = Depends(_require_session)):
+    try:
+        return vault.lock()
+    finally:
+        _clear_token()
 
 
 @app.get("/workspaces")
-def workspaces():
+def workspaces(_auth: None = Depends(_require_session)):
     try:
         return {"workspaces": vault.list_workspaces()}
     except VaultLocked:
@@ -101,7 +182,7 @@ def workspaces():
 
 
 @app.post("/workspaces")
-def create_workspace(body: WorkspaceBody):
+def create_workspace(body: WorkspaceBody, _auth: None = Depends(_require_session)):
     try:
         return vault.create_workspace(body.name)
     except VaultLocked:
@@ -111,7 +192,7 @@ def create_workspace(body: WorkspaceBody):
 
 
 @app.get("/documents")
-def documents(workspace_id: str | None = None):
+def documents(workspace_id: str | None = None, _auth: None = Depends(_require_session)):
     try:
         return {"documents": vault.list_documents(workspace_id)}
     except VaultLocked:
@@ -119,7 +200,11 @@ def documents(workspace_id: str | None = None):
 
 
 @app.post("/documents")
-async def upload_document(workspace_id: str = Form(...), file: UploadFile = File(...)):
+async def upload_document(
+    workspace_id: str = Form(...),
+    file: UploadFile = File(...),
+    _auth: None = Depends(_require_session),
+):
     raw = await file.read(MAX_BYTES + 1)
     if len(raw) > MAX_BYTES:
         raise HTTPException(status_code=413, detail={"error": "file-too-large"})
@@ -147,7 +232,7 @@ async def upload_document(workspace_id: str = Form(...), file: UploadFile = File
 
 
 @app.delete("/documents/{document_id}")
-def delete_document(document_id: str):
+def delete_document(document_id: str, _auth: None = Depends(_require_session)):
     try:
         vault.delete_document(document_id)
     except VaultLocked:
@@ -158,7 +243,7 @@ def delete_document(document_id: str):
 
 
 @app.post("/retrieve")
-def retrieve(body: RetrieveBody):
+def retrieve(body: RetrieveBody, _auth: None = Depends(_require_session)):
     try:
         chunks = vault.chunks_for_workspace(body.workspace_id)
     except VaultLocked:

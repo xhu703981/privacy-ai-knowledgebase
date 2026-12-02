@@ -72,6 +72,10 @@ async function unlockAndUpload() {
     await page.getByTestId("vault-unlock").click();
   }
   await page.getByTestId("vault-lock").waitFor({ timeout: 30000 });
+  const stored = await page.evaluate(() => ({ local: Object.keys(localStorage), session: Object.keys(sessionStorage) }));
+  if (stored.local.length || stored.session.length) {
+    throw new Error("the vault session was written to browser storage");
+  }
   await page.getByRole("button", { name: "Close vault" }).click();
   await page.getByTestId("workspace-select").selectOption("general");
   await page.getByTestId("vault-status").click();

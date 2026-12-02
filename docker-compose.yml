@@ -38,7 +38,7 @@ services:
       PIN_FILE: /app/trust/pinned-public.json
       CORS_ORIGIN: "*"
     ports:
-      - "${TEE_PORT:-8641}:8641"
+      - "127.0.0.1:${TEE_PORT:-8641}:8641"
     healthcheck:
       test:
         [
@@ -95,6 +95,7 @@ services:
     environment:
       VAULT_DIR: /data/vault
       PORT: "8642"
+      VAULT_PUBLISHED_PORT: ${VAULT_PORT:-8642}
       ENABLE_LOCAL_EMBEDDINGS: ${ENABLE_LOCAL_EMBEDDINGS:-true}
       HF_HUB_OFFLINE: "1"
       HF_HUB_DISABLE_TELEMETRY: "1"
@@ -102,7 +103,7 @@ services:
       LOCAL_EMBEDDING_MODEL: BAAI/bge-small-en-v1.5
       LOGURU_LEVEL: ERROR
     ports:
-      - "${VAULT_PORT:-8642}:8642"
+      - "127.0.0.1:${VAULT_PORT:-8642}:8642"
     volumes:
       - vault-data:/data/vault
     healthcheck:

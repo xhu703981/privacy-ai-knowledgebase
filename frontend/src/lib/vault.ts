@@ -47,6 +47,22 @@ export const SEEDED_WORKSPACES: Workspace[] = [
   { id: "finance", name: "Finance", documentCount: 0 },
 ];
 
+let sessionToken: string | null = null;
+
+function clearSession(): void {
+  sessionToken = null;
+}
+
+function withAuth(init: RequestInit = {}): RequestInit {
+  const headers = new Headers(init.headers);
+  if (sessionToken) headers.set("Authorization", `Bearer ${sessionToken}`);
+  return { ...init, headers };
+}
+
+function noteAuth(response: Response): void {
+  if (response.status === 401) clearSession();
+}
+
 async function readError(response: Response): Promise<string> {
   try {
     const body = (await response.json()) as { detail?: { error?: string; message?: string } | string };
@@ -86,38 +102,65 @@ export async function unlockVault(vaultUrl: string, passphrase: string): Promise
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ passphrase }),
   });
-  if (!response.ok) throw new Error(await readError(response));
-  return (await response.json()) as VaultStatus;
+  if (!response.ok) {
+    noteAuth(response);
+    throw new Error(await readError(response));
+  }
+  const body = (await response.json()) as VaultStatus & { token?: string };
+  if (typeof body.token !== "string" || body.token.length < 16) {
+    clearSession();
+    throw new Error("The vault did not open a session.");
+  }
+  sessionToken = body.token;
+  return {
+    initialized: body.initialized,
+    unlocked: body.unlocked,
+    workspaceCount: body.workspaceCount,
+    documentCount: body.documentCount,
+    encryptionMode: body.encryptionMode,
+  };
 }
 
 export async function lockVault(vaultUrl: string): Promise<VaultStatus> {
-  const response = await fetch(`${vaultUrl}/vault/lock`, { method: "POST" });
+  const response = await fetch(`${vaultUrl}/vault/lock`, withAuth({ method: "POST" }));
+  clearSession();
+  noteAuth(response);
+  if (response.status === 423) throw new VaultLockedError();
   if (!response.ok) throw new Error(await readError(response));
   return (await response.json()) as VaultStatus;
 }
 
 export async function fetchWorkspaces(vaultUrl: string): Promise<Workspace[]> {
-  const response = await fetch(`${vaultUrl}/workspaces`, { cache: "no-store" });
-  if (response.status === 423) throw new VaultLockedError();
+  const response = await fetch(`${vaultUrl}/workspaces`, withAuth({ cache: "no-store" }));
+  noteAuth(response);
+  if (response.status === 423 || response.status === 401) throw new VaultLockedError();
   if (!response.ok) throw new Error(await readError(response));
   const body = (await response.json()) as { workspaces: Workspace[] };
   return body.workspaces;
 }
 
 export async function createWorkspace(vaultUrl: string, name: string): Promise<Workspace> {
-  const response = await fetch(`${vaultUrl}/workspaces`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ name }),
-  });
-  if (response.status === 423) throw new VaultLockedError();
+  const response = await fetch(
+    `${vaultUrl}/workspaces`,
+    withAuth({
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name }),
+    }),
+  );
+  noteAuth(response);
+  if (response.status === 423 || response.status === 401) throw new VaultLockedError();
   if (!response.ok) throw new Error(await readError(response));
   return (await response.json()) as Workspace;
 }
 
 export async function fetchDocuments(vaultUrl: string, workspaceId: string): Promise<VaultDocument[]> {
-  const response = await fetch(`${vaultUrl}/documents?workspace_id=${encodeURIComponent(workspaceId)}`, { cache: "no-store" });
-  if (response.status === 423) throw new VaultLockedError();
+  const response = await fetch(
+    `${vaultUrl}/documents?workspace_id=${encodeURIComponent(workspaceId)}`,
+    withAuth({ cache: "no-store" }),
+  );
+  noteAuth(response);
+  if (response.status === 423 || response.status === 401) throw new VaultLockedError();
   if (!response.ok) throw new Error(await readError(response));
   const body = (await response.json()) as { documents: VaultDocument[] };
   return body.documents;
@@ -127,26 +170,38 @@ export async function uploadDocument(vaultUrl: string, workspaceId: string, file
   const form = new FormData();
   form.set("workspace_id", workspaceId);
   form.set("file", file);
-  const response = await fetch(`${vaultUrl}/documents`, { method: "POST", body: form, signal: AbortSignal.timeout(60000) });
-  if (response.status === 423) throw new VaultLockedError();
+  const response = await fetch(
+    `${vaultUrl}/documents`,
+    withAuth({ method: "POST", body: form, signal: AbortSignal.timeout(60000) }),
+  );
+  noteAuth(response);
+  if (response.status === 423 || response.status === 401) throw new VaultLockedError();
   if (!response.ok) throw new Error(await readError(response));
   return (await response.json()) as VaultDocument;
 }
 
 export async function deleteDocument(vaultUrl: string, documentId: string): Promise<void> {
-  const response = await fetch(`${vaultUrl}/documents/${encodeURIComponent(documentId)}`, { method: "DELETE" });
-  if (response.status === 423) throw new VaultLockedError();
+  const response = await fetch(
+    `${vaultUrl}/documents/${encodeURIComponent(documentId)}`,
+    withAuth({ method: "DELETE" }),
+  );
+  noteAuth(response);
+  if (response.status === 423 || response.status === 401) throw new VaultLockedError();
   if (!response.ok) throw new Error(await readError(response));
 }
 
 export async function retrieveChunks(vaultUrl: string, workspaceId: string, query: string, topK = 4): Promise<RetrievedChunk[]> {
-  const response = await fetch(`${vaultUrl}/retrieve`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ workspace_id: workspaceId, query, top_k: topK }),
-    signal: AbortSignal.timeout(30000),
-  });
-  if (response.status === 423) throw new VaultLockedError();
+  const response = await fetch(
+    `${vaultUrl}/retrieve`,
+    withAuth({
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ workspace_id: workspaceId, query, top_k: topK }),
+      signal: AbortSignal.timeout(30000),
+    }),
+  );
+  noteAuth(response);
+  if (response.status === 423 || response.status === 401) throw new VaultLockedError();
   if (!response.ok) throw new Error(await readError(response));
   const body = (await response.json()) as { chunks?: RetrievedChunk[] };
   return body.chunks || [];

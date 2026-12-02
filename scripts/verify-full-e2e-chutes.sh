@@ -4,6 +4,8 @@
 #   export CHUTES_KEY_DIR=/home/xhu70/chutes-key
 #   ./scripts/verify-full-e2e-chutes.sh
 # The key file is mounted read-only into 8641 and is never printed.
+# The workbench keeps the vault session in memory and sends Authorization: Bearer.
+# This script does not read or print that token.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
