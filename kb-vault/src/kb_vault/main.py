@@ -18,7 +18,7 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse
 
 from .ingest import ScannedPdfUnsupported, parse_upload
-from .retrieve import rank_chunks, retrieval_method
+from .retrieve import last_retrieval_filter, rank_chunks, retrieval_method
 from .store import Vault, VaultError, VaultLocked
 
 FORBIDDEN = ("LLM_API_KEY", "OPENAI_API_KEY", "CHUTES_API_KEY")
@@ -250,5 +250,12 @@ def retrieve(body: RetrieveBody, _auth: None = Depends(_require_session)):
         raise _locked()
     except VaultError as exc:
         raise _http(exc) from exc
-    ranked, method = rank_chunks(body.query, chunks, body.top_k)
-    return {"workspace_id": body.workspace_id, "method": method or retrieval_method(), "chunks": ranked}
+    ranked, method = rank_chunks(body.query, chunks, body.top_k, body.workspace_id)
+    report = last_retrieval_filter()
+    return {
+        "workspace_id": body.workspace_id,
+        "method": method or retrieval_method(),
+        "min_cosine": report["min_cosine"],
+        "filtered_chunks": report["filtered_chunks"],
+        "chunks": ranked,
+    }

@@ -34,6 +34,12 @@ export type RetrievedChunk = {
   semantic_score?: number;
 };
 
+export type RetrievalResult = {
+  chunks: RetrievedChunk[];
+  minCosine: number | null;
+  filteredChunks: number;
+};
+
 export class VaultLockedError extends Error {
   constructor() {
     super("The vault is locked.");
@@ -190,7 +196,7 @@ export async function deleteDocument(vaultUrl: string, documentId: string): Prom
   if (!response.ok) throw new Error(await readError(response));
 }
 
-export async function retrieveChunks(vaultUrl: string, workspaceId: string, query: string, topK = 4): Promise<RetrievedChunk[]> {
+export async function retrieveChunks(vaultUrl: string, workspaceId: string, query: string, topK = 4): Promise<RetrievalResult> {
   const response = await fetch(
     `${vaultUrl}/retrieve`,
     withAuth({
@@ -203,8 +209,16 @@ export async function retrieveChunks(vaultUrl: string, workspaceId: string, quer
   noteAuth(response);
   if (response.status === 423 || response.status === 401) throw new VaultLockedError();
   if (!response.ok) throw new Error(await readError(response));
-  const body = (await response.json()) as { chunks?: RetrievedChunk[] };
-  return body.chunks || [];
+  const body = (await response.json()) as {
+    chunks?: RetrievedChunk[];
+    min_cosine?: unknown;
+    filtered_chunks?: unknown;
+  };
+  return {
+    chunks: body.chunks || [],
+    minCosine: typeof body.min_cosine === "number" ? body.min_cosine : null,
+    filteredChunks: typeof body.filtered_chunks === "number" ? body.filtered_chunks : 0,
+  };
 }
 
 export function passageBlock(chunks: RetrievedChunk[]): string {

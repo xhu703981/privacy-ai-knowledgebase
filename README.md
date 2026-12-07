@@ -71,7 +71,30 @@ While the vault is locked, a question is not sent and the workbench does not sea
 
 `POST /vault/init` derives an Argon2id key from the passphrase, wraps a random 256-bit data key, and stores only the salt and the wrapped key in `data/vault/vault-meta.json`. It creates the SQLCipher database, seeds the General, Legal, and Finance workspaces, then locks before returning. `POST /vault/unlock` unwraps the key in memory. `POST /vault/lock` drops it and closes the database. Upload, list, and retrieve return `423 Locked` until the vault is unlocked.
 
-Original files are AES-256-GCM blobs under `data/vault/blobs/`, named by id. Chunk text, filenames, BM25 source text, and each chunk's normalized float32 embedding live only inside the SQLCipher database. There is no sidecar vector file. Retrieval tokenizes normalized English words and exact identifiers such as `CANARY-8841`. With `ENABLE_LOCAL_EMBEDDINGS=true` (the default) the vault also ranks `BAAI/bge-small-en-v1.5` with ONNX on CPU and fuses the two lists by reciprocal rank, `1 / (60 + rank)`. The model is loaded from `/app/models` in the image, or from `kb-vault/models` under `./start.sh`, with `HF_HUB_OFFLINE=1`. `ENABLE_LOCAL_EMBEDDINGS=false` ranks with BM25 only. Neither mode calls an embedding API.
+Original files are AES-256-GCM blobs under `data/vault/blobs/`, named by id. Chunk text, filenames, BM25 source text, and each chunk's normalized float32 embedding live only inside the SQLCipher database. There is no sidecar file of embeddings. Retrieval tokenizes normalized English words and exact identifiers such as `CANARY-8841`. With `ENABLE_LOCAL_EMBEDDINGS=true` (the default) the vault also ranks `BAAI/bge-small-en-v1.5` with ONNX on CPU and fuses the two lists by reciprocal rank, `1 / (60 + rank)`. The model is loaded from `/app/models` in the image, or from `kb-vault/models` under `./start.sh`, with `HF_HUB_OFFLINE=1`. `ENABLE_LOCAL_EMBEDDINGS=false` ranks with BM25 only. Neither mode calls an embedding API.
+
+The BM25 index for one workspace stays in process memory. The process drops that workspace index when a document is added, deleted, or re-ingested. Locking the vault drops every index. A locked vault does not keep the decrypted index. The index is not written to disk.
+
+`RETRIEVAL_MIN_COSINE` defaults to `0.50`. Hybrid retrieval drops a chunk whose dense cosine is below that value, including a chunk that BM25 ranked. BM25-only mode does not apply the cutoff. On `bge-small-en-v1.5` the question "What is our maximum financial payout exposure?" scores 0.5156 against the indemnification clause. The default is under that score. The Security & Audit drawer shows the threshold and the filtered chunk count. The chat column does not.
+
+## Retrieval benchmark
+
+Run this from the repository root after `kb-vault/.venv` exists and `kb-vault/models` contains the ONNX weights:
+
+```bash
+kb-vault/.venv/bin/python scripts/bench_retrieval.py
+```
+
+The script builds a temporary vault with 5000 synthetic chunks. It times 20 cold queries and 100 warm queries. A cold query drops the BM25 index first. A warm query reuses it. Each sample includes the SQLCipher read and the rank step. Percentiles use nearest rank, `ceil(p / 100 * n) - 1`. The 20 cold samples include the first query, which loads the ONNX weights.
+
+Measured on an Intel Xeon processor with 4 CPUs and 16387320 KiB of RAM:
+
+| Sample | P50 | P99 |
+| --- | --- | --- |
+| Cold, 20 queries | 91.18 ms | 440.74 ms |
+| Warm, 100 queries | 83.62 ms | 139.40 ms |
+
+RSS before the index was 90208 KiB. RSS after the first cold query was 363044 KiB. The index delta was 272836 KiB. Peak RSS was 370304 KiB.
 
 ## Blind router
 

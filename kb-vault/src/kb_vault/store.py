@@ -15,6 +15,7 @@ import sqlcipher3
 from .crypto import derive_kek, encrypt_blob, new_dek, unwrap_dek, wrap_dek, zeroize
 from .embed import VECTOR_DIM, embed_passages, embeddings_enabled, model_available
 from .ingest import ParsedChunk
+from .retrieve import drop_bm25_cache, invalidate_bm25
 
 DEFAULT_WORKSPACES = (
     ("general", "General"),
@@ -181,6 +182,7 @@ class Vault:
                     blob_path.unlink()
                 raise
             self._remember_counts()
+            invalidate_bm25(workspace_id)
             return {
                 "id": document_id,
                 "filename": filename,
@@ -253,13 +255,14 @@ class Vault:
     def delete_document(self, document_id: str) -> None:
         with self._lock:
             conn = self._require()
-            row = conn.execute("SELECT id FROM documents WHERE id = ?", (document_id,)).fetchone()
+            row = conn.execute("SELECT workspace_id FROM documents WHERE id = ?", (document_id,)).fetchone()
             if row is None:
                 raise VaultError("not-found", 404)
             conn.execute("DELETE FROM chunks WHERE document_id = ?", (document_id,))
             conn.execute("DELETE FROM documents WHERE id = ?", (document_id,))
             conn.commit()
             self._remember_counts()
+            invalidate_bm25(row[0])
             blob = self.blob_dir / f"{document_id}.bin"
             if blob.exists():
                 blob.unlink()
@@ -383,6 +386,7 @@ class Vault:
                     continue
                 self._conn.execute("UPDATE chunks SET embedding = ? WHERE id = ?", (vector, chunk_id))
             self._conn.commit()
+            invalidate_bm25(None)
         except Exception:
             self._conn.rollback()
 
@@ -403,3 +407,4 @@ class Vault:
         self._conn = None
         zeroize(self._dek)
         self._dek = None
+        drop_bm25_cache()

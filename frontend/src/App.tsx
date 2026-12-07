@@ -28,6 +28,7 @@ import {
   lockVault,
   passageBlock,
   retrieveChunks,
+  type RetrievalResult,
   SEEDED_WORKSPACES,
   unlockVault,
   uploadDocument,
@@ -66,6 +67,8 @@ type Audit = {
   anchorStatus: "verified" | "mismatch" | "missing";
   inferenceLabel: string;
   provenance: Provenance[];
+  minCosine: number | null;
+  filteredChunks: number;
   provider: "chutes" | "mock";
   fallback: boolean;
   promptTokens?: number;
@@ -491,7 +494,8 @@ export function App() {
     );
   }
 
-  async function sendChutes(question: string, chunks: RetrievedChunk[], conversationId: string) {
+  async function sendChutes(question: string, retrieval: RetrievalResult, conversationId: string) {
+    const chunks = retrieval.chunks;
     if (!config) return;
     const innerMessages = [
       { role: "system", content: systemPrompt(chunks) },
@@ -605,6 +609,8 @@ export function App() {
           anchorStatus,
           inferenceLabel: `Chutes · ${session.model} · instance ${session.instanceId} · Intel TDX DCAP UpToDate · NVIDIA GPU passed`,
           provenance: provenanceOf(chunks),
+          minCosine: retrieval.minCosine,
+          filteredChunks: retrieval.filteredChunks,
           provider: "chutes",
           fallback: false,
           promptTokens: usage.prompt,
@@ -640,7 +646,8 @@ export function App() {
     }
   }
 
-  async function sendMock(question: string, chunks: RetrievedChunk[], conversationId: string) {
+  async function sendMock(question: string, retrieval: RetrievalResult, conversationId: string) {
+    const chunks = retrieval.chunks;
     if (!config || !teePublicKey) return;
     const inner = {
       model: "deepseek-chat",
@@ -737,6 +744,8 @@ export function App() {
         anchorStatus,
         inferenceLabel: inferenceLabel(receipt.body),
         provenance: provenanceOf(chunks),
+        minCosine: retrieval.minCosine,
+        filteredChunks: retrieval.filteredChunks,
         provider: "mock",
         fallback: true,
       };
@@ -777,9 +786,9 @@ export function App() {
     setChatError("");
     setInput("");
     try {
-      const chunks = await retrieveChunks(config.vaultUrl, workspaceId, trimmed, 4);
-      if (channelMode === "chutes") await sendChutes(trimmed, chunks, conversationId);
-      else await sendMock(trimmed, chunks, conversationId);
+      const retrieval = await retrieveChunks(config.vaultUrl, workspaceId, trimmed, 4);
+      if (channelMode === "chutes") await sendChutes(trimmed, retrieval, conversationId);
+      else await sendMock(trimmed, retrieval, conversationId);
     } catch (error) {
       if (error instanceof VaultLockedError) {
         setChatError("The vault is locked. Unlock it before asking about documents.");
@@ -1207,6 +1216,11 @@ export function App() {
             </section>
             <section>
               <h2 className="text-xs tracking-wide text-[#8a867c]">Retrieved chunk provenance</h2>
+              {shownAudit ? (
+                <p data-testid="retrieval-filter" className="mt-2 text-[13px] text-[#3f3d38]">
+                  Minimum cosine {shownAudit.minCosine}. Filtered chunks {shownAudit.filteredChunks}.
+                </p>
+              ) : null}
               {shownAudit?.provenance.length ? (
                 <>
                   <p data-testid="retrieval-mode" className="mt-2 text-[13px] text-[#3f3d38]">
