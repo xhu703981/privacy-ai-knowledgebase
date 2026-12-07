@@ -175,6 +175,8 @@ setsid env \
   CHAIN_PRIVATE_KEY="${CHAIN_PRIVATE_KEY:-}" \
   CHAIN_NAME="${CHAIN_NAME:-base-sepolia}" \
   CORS_ORIGIN="$CORS_ORIGIN" \
+  ROUTER_RATE_PER_SEC="${ROUTER_RATE_PER_SEC:-10}" \
+  ROUTER_BURST="${ROUTER_BURST:-30}" \
   PYTHONUNBUFFERED=1 \
   PYTHONPATH="$ROOT/blind-router/src" \
   "$ROOT/blind-router/.venv/bin/python" -m uvicorn blind_router.main:app --app-dir "$ROOT/blind-router/src" --host 0.0.0.0 --port "$PORT_ROUTER" --log-level warning \

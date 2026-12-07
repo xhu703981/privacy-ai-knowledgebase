@@ -20,6 +20,8 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse, Response
 
 from .anchor import anchor_ciphertext_forward, anchor_mode_label, anchor_receipt, get_anchor, js_iso
+from .limiter import bucket_key, take
+from .metrics import note_forward, note_reject, note_request, render as render_metrics
 
 FORBIDDEN_NAMES = (
     "TEE_KEY_SEED",
@@ -193,6 +195,14 @@ def _listening() -> None:
     print(f"[BLIND-ROUTER] Listening on 0.0.0.0:{PORT} tenant={TENANT['id']} usage={USAGE_FILE}", flush=True)
 
 
+@app.get("/metrics")
+def metrics():
+    return Response(
+        content=render_metrics(),
+        headers={"Content-Type": "text/plain; version=0.0.4; charset=utf-8"},
+    )
+
+
 @app.get("/health")
 def health():
     return _json(
@@ -282,6 +292,7 @@ async def _forward_chutes(request: Request, raw: bytes, body: dict):
     serialized = json.dumps(body, ensure_ascii=False)
     if CJK.search(serialized) or ROLE_FIELD.search(serialized) or CONTENT_FIELD.search(serialized) or MESSAGES_FIELD.search(serialized):
         print("[BLIND-ROUTER][REJECT] Chutes body contains plaintext or a message field. Not forwarded.", flush=True)
+        note_reject("plaintext_rejected")
         return _json({"error": "plaintext_rejected"}, 400)
 
     request_id = _request_id(request)
@@ -309,8 +320,10 @@ async def _forward_chutes(request: Request, raw: bytes, body: dict):
             )
     except httpx.HTTPError as exc:
         print(f"[BLIND-ROUTER] Upstream enclave is unreachable: {exc}", flush=True)
+        note_reject("upstream_error")
         return _json({"error": "upstream_unreachable"}, 502)
     response_bytes = upstream.content
+    note_forward(len(ciphertext))
     usage = _record_forward(len(ciphertext), len(response_bytes))
     print(
         f"[BLIND-ROUTER][CIPHERTEXT-ONLY] Returned the Chutes response unchanged bytes={len(response_bytes)} "
@@ -346,14 +359,27 @@ async def _forward_chutes(request: Request, raw: bytes, body: dict):
 
 @app.post("/v1/chat/completions")
 async def chat(request: Request):
+    note_request()
+    host = request.client.host if request.client else ""
+    decision = take(bucket_key(request.headers.get("x-tenant-id"), host))
+    if not decision.allowed:
+        note_reject("rate_limited")
+        print("[BLIND-ROUTER] Rejected a request that exceeded the tenant bucket. The body was not forwarded.", flush=True)
+        return _json(
+            {"error": "rate_limited", "message": "The tenant bucket is empty."},
+            429,
+            {"Retry-After": str(decision.retry_after)},
+        )
     if _require_tenant(request) is None:
         return _unauthorized()
     raw = await request.body()
     if len(raw) > BODY_LIMIT:
+        note_reject("payload_too_large")
         return _json({"error": "payload_too_large"}, 413)
     try:
         body = json.loads(raw.decode("utf-8") or "null")
     except (UnicodeDecodeError, json.JSONDecodeError):
+        note_reject("bad_json")
         return _json({"error": "bad_json"}, 400)
     if not isinstance(body, dict):
         body = {}
@@ -389,6 +415,7 @@ async def chat(request: Request):
         )
     if isinstance(body.get("messages"), list):
         print("[BLIND-ROUTER][REJECT] messages is an array. That is a plaintext chat structure. Not forwarded.", flush=True)
+        note_reject("plaintext_rejected")
         return _json(
             {
                 "error": "plaintext_rejected",
@@ -407,6 +434,7 @@ async def chat(request: Request):
     serialized = json.dumps(body, ensure_ascii=False)
     if ROLE_FIELD.search(serialized) or CONTENT_FIELD.search(serialized):
         print("[BLIND-ROUTER][REJECT] Request JSON contains role/content. Treated as plaintext and not forwarded.", flush=True)
+        note_reject("plaintext_rejected")
         return _json({"error": "plaintext_rejected", "message": "The request body contains a plaintext message field."}, 400)
 
     request_id = _request_id(request)
@@ -434,8 +462,10 @@ async def chat(request: Request):
             )
     except httpx.HTTPError as exc:
         print(f"[BLIND-ROUTER] Upstream enclave is unreachable: {exc}", flush=True)
+        note_reject("upstream_error")
         return _json({"error": "upstream_unreachable"}, 502)
     response_bytes = upstream.content
+    note_forward(len(messages))
     usage = _record_forward(len(messages), len(response_bytes))
     print(
         f"[BLIND-ROUTER][CIPHERTEXT-ONLY] Returned the enclave response unchanged bytes={len(response_bytes)} "

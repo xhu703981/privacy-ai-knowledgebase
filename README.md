@@ -100,6 +100,10 @@ RSS before the index was 90208 KiB. RSS after the first cold query was 363044 Ki
 
 The router refuses to start if it sees `TEE_KEY_SEED`, `TEE_PRIVATE_KEY`, `LLM_API_KEY`, `OPENAI_API_KEY`, `PHALA_API_KEY`, `NEAR_AI_API_KEY`, `CHUTES_API_KEY`, `CHUTES_KEY`, `CHUTES_API_TOKEN`, `CHUTES_KEY_DIR`, or any environment value containing `cpk_`. It logs a ciphertext prefix only. The anchor ledger stores digests.
 
+The router keeps one token bucket per tenant in process memory. The bucket key is the `X-Tenant-Id` header when the value is 1 to 64 characters from `A-Z`, `a-z`, `0-9`, `.`, `_`, `:`, and `-`. Otherwise the key is the client IP. `ROUTER_RATE_PER_SEC` defaults to 10. `ROUTER_BURST` defaults to 30. A request past the limit gets HTTP 429, a `Retry-After` header, and `{"error":"rate_limited"}`. That request is not sent to 8641. Restarting the process drops the buckets. The table holds 4096 keys. A further new key shares one overflow bucket.
+
+`GET /metrics` returns Prometheus text. The counters are `router_requests_total`, `router_rejected_total` with reason `rate_limited`, `plaintext_rejected`, `bad_json`, `payload_too_large`, or `upstream_error`, and `router_ciphertext_bytes_forwarded`. The text has counters only. It has no tenant id. It has no request body. It has no key.
+
 The demo tenant key `sk-demo-blind-router` is not a model key. The workbench reads it from `frontend/public/config.json` and does not show it.
 
 ## Chutes

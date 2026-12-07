@@ -63,6 +63,8 @@ services:
       TENANT_ID: ${TENANT_ID:-demo-enterprise}
       TENANT_NAME: ${TENANT_NAME:-Acme}
       CORS_ORIGIN: "*"
+      ROUTER_RATE_PER_SEC: ${ROUTER_RATE_PER_SEC:-10}
+      ROUTER_BURST: ${ROUTER_BURST:-30}
       USAGE_FILE: /data/usage.json
       ANCHOR_LEDGER: /data/anchor-ledger.json
       CHAIN_RPC_URL: ${CHAIN_RPC_URL:-}
