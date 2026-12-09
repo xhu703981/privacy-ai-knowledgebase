@@ -15,6 +15,7 @@ from dataclasses import dataclass
 import numpy as np
 from rank_bm25 import BM25Okapi
 
+from . import embed as embed_mod
 from .embed import embed_query, embeddings_enabled, model_available, vector_from_blob
 
 TOKEN = re.compile(r"[A-Za-z0-9]+(?:[-_][A-Za-z0-9]+)*")
@@ -202,6 +203,16 @@ def _identifier_tokens(query: str) -> set[str]:
     return found
 
 
+def _accepted_vector(chunk: dict):
+    """Use a vector only when it was built by the current model and version."""
+    model = chunk.get("embedding_model")
+    version = chunk.get("embedding_version")
+    if model is not None or version is not None:
+        if model != embed_mod.MODEL_NAME or version != embed_mod.EMBEDDING_VERSION:
+            return None
+    return vector_from_blob(chunk.get("embedding"))
+
+
 def _public(chunk: dict) -> dict:
     item = {
         "chunk_id": chunk["chunk_id"],
@@ -293,7 +304,7 @@ def _rank_hybrid(query: str, chunks: list[dict], top_k: int, workspace_id: str |
     vectors = []
     vector_ids = []
     for chunk in chunks:
-        vector = vector_from_blob(chunk.get("embedding"))
+        vector = _accepted_vector(chunk)
         if vector is None or vector.shape != (384,):
             continue
         vectors.append(vector)

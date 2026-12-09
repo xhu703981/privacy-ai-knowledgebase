@@ -13,6 +13,7 @@ import os
 import re
 import subprocess
 import sys
+import time
 import urllib.error
 import urllib.request
 import uuid
@@ -186,9 +187,11 @@ vault.unlock("vault-demo-passphrase")
 raw = b"The vendor indemnification ceiling is capped at 250000.\n"
 digest, chunks = parse_upload("clause.txt", raw)
 vault.add_document("general", "clause.txt", raw, chunks, digest)
+vault.process_available()
 vault.lock()
 os.environ["ENABLE_LOCAL_EMBEDDINGS"] = "true"
 vault.unlock("vault-demo-passphrase")
+vault.process_available()
 rows = vault.chunks_for_workspace("general")
 blob = rows[0].get("embedding") if rows else None
 vault.lock()
@@ -267,6 +270,27 @@ def exchange(
 def request(method: str, path: str, payload: dict | None = None, raw: bytes | None = None, headers: dict | None = None, auth: bool = True):
     status, _headers, body = exchange(method, path, payload, raw, headers, auth)
     return status, body
+
+
+def wait_ready(document_id: str, timeout: float = 120) -> dict:
+    deadline = time.time() + timeout
+    indexed_at = None
+    last: dict = {}
+    while time.time() < deadline:
+        code, body = request("GET", f"/documents/{document_id}/status")
+        last = body if code == 200 and isinstance(body, dict) else {}
+        status = last.get("status")
+        if status in {"embedded", "failed"}:
+            return last
+        if status == "indexed":
+            if indexed_at is None:
+                indexed_at = time.time()
+            elif time.time() - indexed_at >= 15:
+                return last
+        else:
+            indexed_at = None
+        time.sleep(0.1)
+    return last
 
 
 def upload(workspace_id: str, filename: str, raw: bytes):
@@ -401,15 +425,16 @@ def main() -> int:
     before_docs, before_body = request("GET", "/documents?workspace_id=legal")
     before_count = len(before_body.get("documents", [])) if before_docs == 200 else -1
     scan_status, scan_body = upload("legal", "scanned-empty.pdf", files["scanned-empty.pdf"])
-    detail = scan_body.get("detail") if isinstance(scan_body, dict) else {}
-    scanned_ok = (
-        scan_status == 422
-        and isinstance(detail, dict)
-        and detail.get("error") == "scanned_pdf_unsupported"
-        and "no extractable text" in detail.get("message", "").lower()
-    )
+    scan_state = wait_ready(scan_body["id"]) if scan_status == 200 and isinstance(scan_body, dict) and scan_body.get("id") else {}
     after_docs, after_body = request("GET", "/documents?workspace_id=legal")
-    scanned_ok = scanned_ok and after_docs == 200 and len(after_body.get("documents", [])) == before_count
+    scan_names = [item.get("filename") for item in after_body.get("documents", [])] if after_docs == 200 else []
+    scanned_ok = (
+        scan_status == 200
+        and scan_state.get("status") == "failed"
+        and scan_state.get("error") == "scanned_pdf_unsupported"
+        and before_count >= 0
+        and "scanned-empty.pdf" in scan_names
+    )
 
     uploaded = {}
     for filename, workspace in (
@@ -419,6 +444,10 @@ def main() -> int:
         ("finance-note.txt", "finance"),
     ):
         code, stored = upload(workspace, filename, files[filename])
+        if code == 200 and isinstance(stored, dict) and stored.get("id"):
+            ready = wait_ready(stored["id"])
+            if ready.get("status") == "failed":
+                code = 500
         uploaded[filename] = (code, stored)
 
     def hit(workspace: str, query: str, canary: str):
@@ -470,8 +499,14 @@ def main() -> int:
     distractor = "Wednesday the cafeteria serves stew. The shipping dock opens at 06:00 and closes at 18:00.\n"
     created, workspace = request("POST", "/workspaces", {"name": "Exposure"})
     exposure_id = workspace.get("id") if created == 200 else ""
-    clause_upload, _ = upload(exposure_id, "indemnification.txt", clause.encode())
-    distractor_upload, _ = upload(exposure_id, "operations.txt", distractor.encode())
+    clause_upload, clause_body = upload(exposure_id, "indemnification.txt", clause.encode())
+    distractor_upload, distractor_body = upload(exposure_id, "operations.txt", distractor.encode())
+    if clause_upload == 200 and isinstance(clause_body, dict) and clause_body.get("id"):
+        if wait_ready(clause_body["id"]).get("status") == "failed":
+            clause_upload = 500
+    if distractor_upload == 200 and isinstance(distractor_body, dict) and distractor_body.get("id"):
+        if wait_ready(distractor_body["id"]).get("status") == "failed":
+            distractor_upload = 500
     paraphrase = "What is our maximum financial payout exposure?"
     para_code, para_payload = request("POST", "/retrieve", {"workspace_id": exposure_id, "query": paraphrase, "top_k": 4})
     para_chunks = para_payload.get("chunks", []) if para_code == 200 else []

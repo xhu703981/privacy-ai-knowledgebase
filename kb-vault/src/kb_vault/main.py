@@ -22,7 +22,6 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse
 
 from .chutes import ChutesError, chutes_model, complete_chat
-from .ingest import ScannedPdfUnsupported, parse_upload
 from .retrieve import last_retrieval_filter, rank_chunks, retrieval_method
 from .store import Vault, VaultError, VaultLocked
 
@@ -169,6 +168,7 @@ def vault_unlock(body: PassphraseBody):
         state = vault.unlock(body.passphrase)
     except VaultError as exc:
         raise _http(exc) from exc
+    vault.start_worker()
     return {**state, "token": _issue_token()}
 
 
@@ -217,25 +217,33 @@ async def upload_document(
         raise HTTPException(status_code=413, detail={"error": "file-too-large"})
     filename = Path(file.filename or "document.txt").name
     try:
-        document_sha, chunks = parse_upload(filename, raw)
-    except ScannedPdfUnsupported:
-        raise HTTPException(
-            status_code=422,
-            detail={
-                "error": "scanned_pdf_unsupported",
-                "message": "This PDF has no extractable text. Scanned image PDFs are not indexed.",
-            },
-        )
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail={"error": str(exc)}) from exc
-    try:
-        stored = vault.add_document(workspace_id, filename, raw, chunks, document_sha)
+        stored = vault.add_document(workspace_id, filename, raw)
     except VaultLocked:
         raise _locked()
     except VaultError as exc:
         raise _http(exc) from exc
-    log.info("stored document id=%s chunks=%s bytes=%s", stored["id"], stored["chunkCount"], stored["byteLength"])
+    log.info("stored document id=%s bytes=%s", stored["id"], stored["byteLength"])
     return stored
+
+
+@app.get("/documents/{document_id}/status")
+def document_status(document_id: str, _auth: None = Depends(_require_session)):
+    try:
+        return vault.document_status(document_id)
+    except VaultLocked:
+        raise _locked()
+    except VaultError as exc:
+        raise _http(exc) from exc
+
+
+@app.post("/documents/{document_id}/retry")
+def retry_document(document_id: str, _auth: None = Depends(_require_session)):
+    try:
+        return vault.retry_document(document_id)
+    except VaultLocked:
+        raise _locked()
+    except VaultError as exc:
+        raise _http(exc) from exc
 
 
 @app.delete("/documents/{document_id}")

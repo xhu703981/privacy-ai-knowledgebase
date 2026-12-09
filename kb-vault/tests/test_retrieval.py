@@ -12,7 +12,6 @@ import numpy as np
 os.environ["ENABLE_LOCAL_EMBEDDINGS"] = "false"
 os.environ["HF_HUB_OFFLINE"] = "1"
 
-from kb_vault.ingest import ParsedChunk  # noqa: E402
 from kb_vault.retrieve import (  # noqa: E402
     cached_workspaces,
     drop_bm25_cache,
@@ -65,13 +64,12 @@ class CacheTests(unittest.TestCase):
             vault = Vault(Path(tmp))
             vault.init("vault-demo-passphrase")
             vault.unlock("vault-demo-passphrase")
-            first = ParsedChunk(0, "line 1", "Policy reference code stays in the retention clause.", "aa")
-            vault.add_document("general", "one.txt", b"one", [first], "doc-1")
+            vault.add_document("general", "one.txt", b"Policy reference code stays in the retention clause.\n")
+            vault.process_available()
             rows = vault.chunks_for_workspace("general")
             rank_chunks("retention clause", rows, 4, "general")
             self.assertIn("general", cached_workspaces())
-            second = ParsedChunk(0, "line 1", "A second retention clause was added later.", "bb")
-            vault.add_document("general", "two.txt", b"two", [second], "doc-2")
+            vault.add_document("general", "two.txt", b"A second retention clause was added later.\n")
             self.assertNotIn("general", cached_workspaces())
             rows = vault.chunks_for_workspace("general")
             rank_chunks("retention clause", rows, 4, "general")
@@ -88,8 +86,8 @@ class CacheTests(unittest.TestCase):
             vault = Vault(Path(tmp))
             vault.init("vault-demo-passphrase")
             vault.unlock("vault-demo-passphrase")
-            chunk = ParsedChunk(0, "line 1", "Policy reference code stays in the retention clause.", "aa")
-            vault.add_document("general", "one.txt", b"one", [chunk], "doc-1")
+            vault.add_document("general", "one.txt", b"Policy reference code stays in the retention clause.\n")
+            vault.process_available()
             rows = vault.chunks_for_workspace("general")
             rank_chunks("retention clause", rows, 4, "general")
             self.assertIn("general", cached_workspaces())

@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import tempfile
+import time
 import unittest
 from urllib.parse import urlparse
 
@@ -79,6 +80,17 @@ class ChutesPrivacyTests(unittest.TestCase):
             headers=auth,
         )
         self.assertEqual(uploaded.status_code, 200, uploaded.text)
+        document_id = uploaded.json()["id"]
+        deadline = time.time() + 10
+        stage = ""
+        while time.time() < deadline:
+            polled = client.get(f"/documents/{document_id}/status", headers=auth)
+            self.assertEqual(polled.status_code, 200, polled.text)
+            stage = polled.json()["status"]
+            if stage in {"indexed", "embedded", "failed"}:
+                break
+            time.sleep(0.05)
+        self.assertIn(stage, {"indexed", "embedded"}, polled.text)
         dek_hex = bytes(vault._dek).hex()
         captured: dict[str, bytes | str] = {}
 

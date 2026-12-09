@@ -77,10 +77,10 @@ The raw corpus and the chunk JSON are excluded from git. The repository keeps `m
 The loader (`kb-vault/src/kb_vault/wixqa.py` and `scripts/load_wixqa.py`):
 
 1. Reads each help-center article from the corpus
-2. Stores it through the vault's text parser (`parse_upload`), the same path as `POST /documents`
-3. Chunks at the vault's 900-character target with 120-character overlap
-4. Keeps the document in SQLCipher and the original bytes as an AES-256-GCM blob
-5. Serves questions from `POST /retrieve`, which ranks with BM25 and, when the ONNX weights are present, fuses dense scores
+2. Uploads the original bytes with `POST /documents`. That call stores the encrypted file and returns.
+3. The worker chunks the stored original with `parse_upload` (900-character target, 120-character overlap), then builds the BM25 index
+4. `scripts/load_wixqa.py` polls `GET /documents/{id}/status` until the article is indexed or the parse has failed
+5. Serves questions from `POST /retrieve`, which ranks with BM25 and, when the ONNX weights are present, fuses dense scores for chunks embedded by the current model
 
 The local vault searches those chunks and sends the question plus the top passages to the Chutes API.
 

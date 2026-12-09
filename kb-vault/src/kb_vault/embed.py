@@ -9,6 +9,8 @@ from pathlib import Path
 import numpy as np
 
 MODEL_NAME = os.environ.get("LOCAL_EMBEDDING_MODEL", "BAAI/bge-small-en-v1.5").strip() or "BAAI/bge-small-en-v1.5"
+# Bump this when the vector space changes. Retrieval ignores every other version.
+EMBEDDING_VERSION = "1"
 VECTOR_DIM = 384
 
 _model = None

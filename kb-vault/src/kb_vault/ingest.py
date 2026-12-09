@@ -14,6 +14,8 @@ from openpyxl import load_workbook
 
 TARGET = 900
 OVERLAP = 120
+# Bump this when the chunk boundaries change. The worker then rebuilds from the stored original.
+CHUNKER_VERSION = "text-v1"
 
 
 class ScannedPdfUnsupported(Exception):

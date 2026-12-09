@@ -1,7 +1,8 @@
 """Load the Wix/WixQA enterprise help-center corpus into a vault workspace.
 
-Articles are stored as text documents and chunked by the same parser the
-upload API uses (`parse_upload`), then indexed by the existing retrieval path.
+Articles are stored as encrypted originals. The vault worker chunks them
+with `parse_upload` and then indexes them. `ingest_records` waits until that
+index step has finished.
 """
 
 from __future__ import annotations
@@ -47,11 +48,10 @@ def article_bytes(record: dict) -> bytes:
 
 
 def ingest_records(vault, workspace_id: str, records, limit: int | None = None) -> dict:
-    """Parse records with the vault upload parser and store them."""
-    ingested = 0
-    total_chunks = 0
+    """Store originals, then wait until the worker has indexed them."""
     errors = 0
     seen = 0
+    document_ids: list[str] = []
     for record in records:
         if limit is not None and seen >= limit:
             break
@@ -65,15 +65,25 @@ def ingest_records(vault, workspace_id: str, records, limit: int | None = None) 
             continue
         filename = article_filename(article_id)
         try:
-            document_sha, chunks = parse_upload(filename, raw)
-            vault.add_document(workspace_id, filename, raw, chunks, document_sha)
+            stored = vault.add_document(workspace_id, filename, raw)
         except Exception as exc:
             errors += 1
             if errors <= 5:
                 print(f"Error ingesting {article_id}: {exc}")
             continue
-        ingested += 1
-        total_chunks += len(chunks)
+        document_ids.append(stored["id"])
+    vault.process_available()
+    ingested = 0
+    total_chunks = 0
+    for document_id in document_ids:
+        status = vault.document_status(document_id)
+        if status["status"] in {"indexed", "embedded"}:
+            ingested += 1
+            total_chunks += int(status["chunkCount"])
+        else:
+            errors += 1
+            if errors <= 5:
+                print(f"Ingest status {status['filename']}: {status['status']} {status['error']}")
     return {
         "ingested": ingested,
         "total_chunks": total_chunks,

@@ -11,7 +11,6 @@ from pathlib import Path
 os.environ["ENABLE_LOCAL_EMBEDDINGS"] = "false"
 os.environ["HF_HUB_OFFLINE"] = "1"
 
-from kb_vault.ingest import parse_upload  # noqa: E402
 from kb_vault.retrieve import rank_chunks  # noqa: E402
 from kb_vault.store import Vault  # noqa: E402
 
@@ -27,9 +26,8 @@ class WixSampleRetrievalTests(unittest.TestCase):
             vault.unlock("sample-passphrase-12345678")
             for record in records:
                 raw = (record.get("contents") or "").encode("utf-8")
-                filename = f"wix-{record['id']}.txt"
-                document_sha, chunks = parse_upload(filename, raw)
-                vault.add_document("general", filename, raw, chunks, document_sha)
+                vault.add_document("general", f"wix-{record['id']}.txt", raw)
+            vault.process_available()
             rows = vault.chunks_for_workspace("general")
             ranked, method = rank_chunks("How do guests RSVP for a Wix event that has no tickets?", rows, 4, "general")
             self.assertEqual(method, "bm25")

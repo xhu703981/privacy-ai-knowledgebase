@@ -11,6 +11,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+import time
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -57,6 +58,18 @@ def upload(url: str, token: str, workspace_id: str, filename: str, raw: bytes) -
         return json.loads(response.read().decode("utf-8"))
 
 
+def wait_indexed(base: str, token: str, document_id: str) -> dict:
+    deadline = time.time() + 180
+    last = {}
+    while time.time() < deadline:
+        last = request("GET", f"{base}/documents/{document_id}/status", token=token)
+        if last.get("status") in {"indexed", "embedded", "failed"}:
+            return last
+        time.sleep(0.2)
+    print(f"Timed out waiting for {document_id}: {last}")
+    sys.exit(1)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--vault", default="http://127.0.0.1:8642")
@@ -80,8 +93,7 @@ def main() -> None:
     if workspace_id is None:
         created = request("POST", f"{base}/workspaces", {"name": "Wix Help Center"}, token=token)
         workspace_id = created["id"]
-    ingested = 0
-    chunks = 0
+    pending = []
     for seen, record in enumerate(iter_corpus(corpus), start=1):
         if args.limit is not None and seen > args.limit:
             break
@@ -90,11 +102,20 @@ def main() -> None:
         if not article_id or not raw.strip():
             continue
         stored = upload(f"{base}/documents", token, workspace_id, article_filename(article_id), raw)
-        ingested += 1
-        chunks += int(stored.get("chunkCount") or 0)
-        if ingested % 200 == 0:
-            print(f"  uploaded {ingested}", flush=True)
-    print(json.dumps({"workspace_id": workspace_id, "ingested": ingested, "chunks": chunks}))
+        pending.append(stored["id"])
+        if len(pending) % 200 == 0:
+            print(f"  uploaded {len(pending)}", flush=True)
+    ingested = 0
+    failed = 0
+    chunks = 0
+    for document_id in pending:
+        status = wait_indexed(base, token, document_id)
+        if status.get("status") in {"indexed", "embedded"}:
+            ingested += 1
+            chunks += int(status.get("chunkCount") or 0)
+        else:
+            failed += 1
+    print(json.dumps({"workspace_id": workspace_id, "ingested": ingested, "failed": failed, "chunks": chunks}))
 
 
 if __name__ == "__main__":

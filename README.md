@@ -30,6 +30,8 @@ Open http://127.0.0.1:4317. Create the vault with a passphrase, unlock it, uploa
 
 The vault listens on `127.0.0.1:8642`. While it is locked it will not return document text.
 
+Upload stores the encrypted original and returns. A worker in that process then parses the file, writes chunks, and builds the BM25 index. Embedding runs after the index. `GET /documents/{id}/status` reports the stage, how many chunks are done, and the error when a parse fails. `POST /documents/{id}/retry` runs that file again. Uploading the same filename replaces the previous chunks and vectors in one database transaction. Retrieval uses BM25 for a document until its vectors exist, and it ignores vectors from any other embedding version.
+
 ```bash
 docker compose up --build
 ```
@@ -50,7 +52,7 @@ Retrieval is the existing BM25 ranker, plus local ONNX embeddings when `ENABLE_L
 kb-vault/.venv/bin/python scripts/evaluate_wixqa.py --questions 200 --k 4
 ```
 
-On all 6,221 articles (22,336 chunks) and the 200 expert-written questions, Recall@4 was **0.300** (60/200) and MRR was **0.205**. A hit means a gold article id is in the top 4 chunks. Those numbers are in `data/wixqa/eval_results.json`. This change does not alter the ranker.
+On all 6,221 articles (22,336 chunks) and the 200 expert-written questions, Recall@4 was **0.300** (60/200) and MRR was **0.205**. A hit means a gold article id is in the top 4 chunks. Those numbers are in `data/wixqa/eval_results.json`. BM25 scoring is unchanged, so the eval was not re-run.
 
 ## Tests
 
@@ -65,8 +67,8 @@ The Chutes call is mocked. One test checks that the outbound request goes to `ll
 
 ## Project origins
 
-1. **[Personal-Knowledgebase](https://github.com/xhu703981/Personal-Knowledgebase)** (April–July 2026), kept under [`personal-knowledgebase/`](personal-knowledgebase/).
-2. **[My-Mini-Wiki](https://github.com/xhu703981/My-Mini-Wiki)** (April–October 2026), kept under [`mini-wiki/`](mini-wiki/). It added hybrid retrieval.
+1. **[Personal-Knowledgebase](https://github.com/xhu703981/Personal-Knowledgebase)** (April to July 2026), kept under [`personal-knowledgebase/`](personal-knowledgebase/).
+2. **[My-Mini-Wiki](https://github.com/xhu703981/My-Mini-Wiki)** (April to October 2026), kept under [`mini-wiki/`](mini-wiki/). It added hybrid retrieval.
 3. **This repository.** The encrypted vault and the local ranker come from that work. Answering is a direct call to the Chutes API.
 
 ## License
