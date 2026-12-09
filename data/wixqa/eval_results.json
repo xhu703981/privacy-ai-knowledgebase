@@ -1,0 +1,15 @@
+{
+  "method": "bm25",
+  "questions": 200,
+  "cutoff": 4,
+  "recall_at_k": 0.3,
+  "mrr": 0.2045833333333333,
+  "hits": 60,
+  "dataset": "Wix/WixQA",
+  "license": "MIT",
+  "source": "https://huggingface.co/datasets/Wix/WixQA",
+  "split": "wixqa_expertwritten",
+  "embeddings": false,
+  "ranker": "kb_vault.retrieve.rank_chunks",
+  "indexed_chunks": 22336
+}

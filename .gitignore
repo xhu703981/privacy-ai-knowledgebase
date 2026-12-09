@@ -8,7 +8,12 @@ blind-router/.venv/
 dist/
 .env
 .run/
-data/
+data/*
+!data/wixqa/
+data/wixqa/*
+!data/wixqa/metadata.json
+!data/wixqa/sample_corpus.json
+!data/wixqa/eval_results.json
 *.log
 .DS_Store
 coverage/
