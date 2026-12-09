@@ -292,7 +292,13 @@ The WixQA API test uploads the committed sample, retrieves a passage about event
 
 ## Project Origins
 
-This privacy-aware enterprise knowledge base evolved from [My-Mini-Wiki](https://github.com/xhu703981/My-Mini-Wiki), a personal knowledge base. The original wiki project (preserved under [`mini-wiki/`](mini-wiki/)) explored RAG-based retrieval with hybrid search. That foundation informed the design of the encrypted vault and local retrieval.
+This enterprise knowledge base grew through three generations of prototypes. The privacy-preserving router is the layer on the encrypted vault.
+
+1. **[Personal-Knowledgebase](https://github.com/xhu703981/Personal-Knowledgebase)** (April-July 2026) — The earliest prototype ([`personal-knowledgebase/`](personal-knowledgebase/)), exploring basic PDF text extraction for personal document processing.
+
+2. **[My-Mini-Wiki](https://github.com/xhu703981/My-Mini-Wiki)** (April-October 2026) — Full-featured development ([`mini-wiki/`](mini-wiki/)) that added RAG-based retrieval with hybrid search (BM25 + dense embeddings), FastAPI endpoints, Docker containerization, and RAGAS evaluation.
+
+3. **Privacy AI Blind Router** (this project) — Production system building on those foundations with encrypted storage (SQLCipher + AES-256-GCM), ciphertext-only routing, hardware attestation, and fail-closed TEE channels. The encrypted knowledge vault (`kb-vault`) and local hybrid retrieval directly descend from the Mini-Wiki architecture. The product is the enterprise knowledge base; the blind router carries a question and its retrieved passages as ciphertext.
 
 ## License
 
