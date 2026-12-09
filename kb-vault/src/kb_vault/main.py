@@ -1,4 +1,8 @@
-"""kb-vault HTTP service. Boots locked. Refuses model keys before it listens."""
+"""Local knowledge vault. It runs on the user's machine and boots locked.
+
+The database key stays in this process. Questions are answered by calling the
+Chutes API with the user's own key. That key is not the database key.
+"""
 
 from __future__ import annotations
 
@@ -17,16 +21,12 @@ from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 
+from .chutes import ChutesError, chutes_model, complete_chat
 from .ingest import ScannedPdfUnsupported, parse_upload
 from .retrieve import last_retrieval_filter, rank_chunks, retrieval_method
 from .store import Vault, VaultError, VaultLocked
 
-FORBIDDEN = ("LLM_API_KEY", "OPENAI_API_KEY", "CHUTES_API_KEY")
 log = logging.getLogger("kb-vault")
-
-for name in FORBIDDEN:
-    if os.environ.get(name, "").strip():
-        raise SystemExit(f"kb-vault refuses to start: {name} is set. This process never calls a model API.")
 
 
 def _root() -> Path:
@@ -90,6 +90,13 @@ class RetrieveBody(BaseModel):
     workspace_id: str
     query: str = Field(min_length=1, max_length=4000)
     top_k: int = Field(default=4, ge=1, le=8)
+
+
+class AskBody(BaseModel):
+    workspace_id: str
+    query: str = Field(min_length=1, max_length=4000)
+    top_k: int = Field(default=4, ge=1, le=8)
+    chutes_api_key: str = Field(default="", max_length=400)
 
 
 def _http(exc: VaultError) -> HTTPException:
@@ -257,5 +264,54 @@ def retrieve(body: RetrieveBody, _auth: None = Depends(_require_session)):
         "method": method or retrieval_method(),
         "min_cosine": report["min_cosine"],
         "filtered_chunks": report["filtered_chunks"],
+        "chunks": ranked,
+    }
+
+
+def _passages(chunks: list[dict]) -> str:
+    if not chunks:
+        return "No passages were retrieved."
+    blocks = []
+    for index, chunk in enumerate(chunks, start=1):
+        blocks.append(f"--- passage {index} | {chunk['filename']} | {chunk['location']} ---\n{chunk['text']}")
+    return "\n\n".join(blocks)
+
+
+@app.post("/ask")
+def ask(body: AskBody, _auth: None = Depends(_require_session)):
+    """Retrieve locally, then send the question and those passages to Chutes."""
+    key = body.chutes_api_key.strip() or os.environ.get("CHUTES_API_KEY", "").strip()
+    if not key:
+        raise HTTPException(status_code=400, detail={"error": "chutes-key-missing"})
+    try:
+        chunks = vault.chunks_for_workspace(body.workspace_id)
+    except VaultLocked:
+        raise _locked()
+    except VaultError as exc:
+        raise _http(exc) from exc
+    ranked, method = rank_chunks(body.query, chunks, body.top_k, body.workspace_id)
+    report = last_retrieval_filter()
+    messages = [
+        {
+            "role": "system",
+            "content": "Answer the question using the passages. If they do not contain the answer, say so.",
+        },
+        {
+            "role": "user",
+            "content": f"Passages:\n{_passages(ranked)}\n\nQuestion: {body.query}",
+        },
+    ]
+    try:
+        answer = complete_chat(key, messages)
+    except ChutesError as exc:
+        raise HTTPException(status_code=exc.status, detail={"error": exc.code}) from exc
+    log.info("asked chutes model=%s passages=%s", chutes_model(), len(ranked))
+    return {
+        "workspace_id": body.workspace_id,
+        "method": method or retrieval_method(),
+        "min_cosine": report["min_cosine"],
+        "filtered_chunks": report["filtered_chunks"],
+        "model": chutes_model(),
+        "answer": answer,
         "chunks": ranked,
     }

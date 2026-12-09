@@ -1,95 +1,9 @@
-name: privacy-ai-blind-router
+name: enterprise-knowledge-base
 
-# One-command demo: workbench, blind router, mock enclave, and the local vault.
-# The browser uses host ports. The router reaches the enclave by service name.
-# The router environment deliberately omits TEE_KEY_SEED, LLM_API_KEY, PHALA_API_KEY, NEAR_AI_API_KEY, and CHUTES_API_KEY.
-# A Chutes key is mounted only by docker-compose.chutes.yml, and only into tee-enclave-mock.
-# The vault environment omits those model keys as well. It refuses to start if one is set.
+# The vault and the workbench run on the user's machine.
+# The vault port is published on loopback. The Chutes key is not in this file.
 
 services:
-  tee-enclave-mock:
-    build:
-      context: .
-      dockerfile: tee-enclave-mock/Dockerfile
-    environment:
-      PORT: "8641"
-      TEE_KEY_SEED: ${TEE_KEY_SEED:-privacy-ai-blind-router-demo-v1}
-      TEE_PROVIDER: ${TEE_PROVIDER:-mock}
-      LLM_BASE_URL: ${LLM_BASE_URL:-}
-      LLM_API_KEY: ${LLM_API_KEY:-}
-      LLM_MODEL: ${LLM_MODEL:-deepseek-chat}
-      PHALA_BASE_URL: ${PHALA_BASE_URL:-}
-      PHALA_API_KEY: ${PHALA_API_KEY:-}
-      PHALA_MODEL: ${PHALA_MODEL:-}
-      NEAR_AI_BASE_URL: ${NEAR_AI_BASE_URL:-}
-      NEAR_AI_API_KEY: ${NEAR_AI_API_KEY:-}
-      NEAR_AI_MODEL: ${NEAR_AI_MODEL:-}
-      NEAR_ATTESTATION_URL: ${NEAR_ATTESTATION_URL:-}
-      MOCK_MODE: ${MOCK_MODE:-}
-      ATTESTATION_URL: ${ATTESTATION_URL:-}
-      ATTESTATION_API_KEY: ${ATTESTATION_API_KEY:-}
-      PHALA_ATTESTATION_URL: ${PHALA_ATTESTATION_URL:-}
-      CHUTES_API_KEY: ${CHUTES_API_KEY:-}
-      CHUTES_KEY_DIR: ${CHUTES_KEY_DIR:-}
-      CHUTES_MODEL: ${CHUTES_MODEL:-google/gemma-4-31B-turbo-TEE}
-      CHUTES_CHUTE_ID: ${CHUTES_CHUTE_ID:-}
-      CHUTES_API_BASE: ${CHUTES_API_BASE:-https://api.chutes.ai}
-      CHUTES_MODELS_BASE: ${CHUTES_MODELS_BASE:-https://llm.chutes.ai}
-      PIN_FILE: /app/trust/pinned-public.json
-      CORS_ORIGIN: "*"
-    ports:
-      - "127.0.0.1:${TEE_PORT:-8641}:8641"
-    healthcheck:
-      test:
-        [
-          "CMD",
-          "python",
-          "-c",
-          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8641/health')",
-        ]
-      interval: 5s
-      timeout: 4s
-      retries: 20
-      start_period: 10s
-
-  blind-router:
-    build:
-      context: .
-      dockerfile: blind-router/Dockerfile
-    environment:
-      PORT: "8640"
-      TEE_UPSTREAM: http://tee-enclave-mock:8641
-      DEMO_API_KEY: ${DEMO_API_KEY:-sk-demo-blind-router}
-      TENANT_ID: ${TENANT_ID:-demo-enterprise}
-      TENANT_NAME: ${TENANT_NAME:-Acme}
-      CORS_ORIGIN: "*"
-      ROUTER_RATE_PER_SEC: ${ROUTER_RATE_PER_SEC:-10}
-      ROUTER_BURST: ${ROUTER_BURST:-30}
-      USAGE_FILE: /data/usage.json
-      ANCHOR_LEDGER: /data/anchor-ledger.json
-      CHAIN_RPC_URL: ${CHAIN_RPC_URL:-}
-      CHAIN_PRIVATE_KEY: ${CHAIN_PRIVATE_KEY:-}
-      CHAIN_NAME: ${CHAIN_NAME:-base-sepolia}
-    ports:
-      - "${ROUTER_PORT:-8640}:8640"
-    volumes:
-      - router-data:/data
-    depends_on:
-      tee-enclave-mock:
-        condition: service_healthy
-    healthcheck:
-      test:
-        [
-          "CMD",
-          "python",
-          "-c",
-          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8640/health')",
-        ]
-      interval: 5s
-      timeout: 4s
-      retries: 20
-      start_period: 5s
-
   kb-vault:
     build:
       context: .
@@ -100,6 +14,8 @@ services:
       VAULT_PUBLISHED_PORT: ${VAULT_PORT:-8642}
       ENABLE_LOCAL_EMBEDDINGS: ${ENABLE_LOCAL_EMBEDDINGS:-true}
       RETRIEVAL_MIN_COSINE: ${RETRIEVAL_MIN_COSINE:-0.50}
+      CHUTES_MODEL: ${CHUTES_MODEL:-google/gemma-4-31B-turbo-TEE}
+      CHUTES_BASE_URL: ${CHUTES_BASE_URL:-https://llm.chutes.ai}
       HF_HUB_OFFLINE: "1"
       HF_HUB_DISABLE_TELEMETRY: "1"
       FASTEMBED_CACHE_PATH: /app/models
@@ -127,14 +43,11 @@ services:
       context: .
       dockerfile: frontend/Dockerfile
     environment:
-      ROUTER_PUBLIC_URL: ${ROUTER_PUBLIC_URL:-http://127.0.0.1:8640}
-      TEE_PUBLIC_URL: ${TEE_PUBLIC_URL:-http://127.0.0.1:8641}
       VAULT_PUBLIC_URL: ${VAULT_PUBLIC_URL:-http://127.0.0.1:8642}
-      DEMO_API_KEY: ${DEMO_API_KEY:-sk-demo-blind-router}
     ports:
-      - "${FRONTEND_PORT:-4317}:4317"
+      - "127.0.0.1:${FRONTEND_PORT:-4317}:4317"
     depends_on:
-      blind-router:
+      kb-vault:
         condition: service_healthy
     healthcheck:
       test: ["CMD", "wget", "-qO-", "http://127.0.0.1:4317/"]
@@ -144,5 +57,4 @@ services:
       start_period: 3s
 
 volumes:
-  router-data:
   vault-data:

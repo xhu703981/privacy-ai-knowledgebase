@@ -19,7 +19,7 @@ WixQA is an enterprise RAG (Retrieval-Augmented Generation) question-answering b
 - **CMS and content** - Collections, sorting, backups
 - **Account management** - Billing cycles, subscriptions, verification
 
-The dataset includes **realistic sensitive-looking fields** (names, ticket IDs, locations, email addresses) that have been appropriately masked in the original source, making it ideal for demonstrating privacy-preserving retrieval where the router needs something meaningful to protect.
+The dataset includes **realistic sensitive-looking fields** (names, ticket IDs, locations, email addresses) that have been appropriately masked in the original source.
 
 ### Dataset Structure
 
@@ -82,7 +82,7 @@ The loader (`kb-vault/src/kb_vault/wixqa.py` and `scripts/load_wixqa.py`):
 4. Keeps the document in SQLCipher and the original bytes as an AES-256-GCM blob
 5. Serves questions from `POST /retrieve`, which ranks with BM25 and, when the ONNX weights are present, fuses dense scores
 
-The workbench then seals the question and the retrieved passages and sends only ciphertext through the blind router.
+The local vault searches those chunks and sends the question plus the top passages to the Chutes API.
 
 ### Evaluation Results
 

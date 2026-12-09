@@ -1,4 +1,0 @@
-MOCK_MODE=true with a key set: calledUpstream=false
-phala-redpill without credentials: stub fallback, attempted=phala-redpill
-near-ai without base URL or key: stub fallback, attempted=near-ai
-ATTESTATION_URL to a closed port: status=fallback, not fetched

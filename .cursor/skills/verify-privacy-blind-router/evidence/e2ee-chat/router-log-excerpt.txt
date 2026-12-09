@@ -1,6 +1,0 @@
-======== BLIND ROUTER ========
-[BLIND-ROUTER][CIPHERTEXT-ONLY] messages is Base64 ciphertext. This process has no private key and will not decrypt it.
-[BLIND-ROUTER][CIPHERTEXT-ONLY] tenant=demo-enterprise requestId=eb0a7e3c-29ef-41b9-bd18-53a1507ca949 model=deepseek-chat bytes=480 sha256=d469944e2d315b5aa8ad9a737b8ffff7dbc6151e473f42f17d0637b73b93e6fa head=5N6T2uKqUsd2OvJ7ObLMdeTo+AVz/gsx9Pkz6DY78xpIdTto…
-[BLIND-ROUTER][CIPHERTEXT-ONLY] If the head above can be read as a question or a document, this demo has failed.
-==============================================
-[BLIND-ROUTER][CIPHERTEXT-ONLY] Returned the enclave response unchanged bytes=2109 requests=1. The body was not decrypted.

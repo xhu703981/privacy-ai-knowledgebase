@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
-# Reset the local vault and run the empirical kb-vault checks against ./start.sh.
-# The end-to-end answer comes from the mock enclave unless a Chutes key is configured.
+# Reset the local vault and run the kb-vault checks against ./start.sh.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -26,19 +25,5 @@ if [[ "${VERIFY_NO_RESTART:-}" != "1" ]]; then
   ./start.sh --detach
 fi
 
-set +e
 "$PY" "$ROOT/scripts/verify-kb-vault.py"
-py_status=$?
-PY_DEV="$ROOT/.venv/bin/python"
-if [[ ! -x "$PY_DEV" ]]; then
-  PY_DEV=python3
-fi
-"$PY_DEV" "$ROOT/scripts/verify_kb_vault_e2e.py"
-e2e_status=$?
-set -e
-
-if [[ "$py_status" != "0" || "$e2e_status" != "0" ]]; then
-  echo "FAIL verify-kb-vault py=${py_status} e2e=${e2e_status}"
-  exit 1
-fi
 echo "PASS verify-kb-vault"

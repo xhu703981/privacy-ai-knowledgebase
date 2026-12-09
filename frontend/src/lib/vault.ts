@@ -196,6 +196,51 @@ export async function deleteDocument(vaultUrl: string, documentId: string): Prom
   if (!response.ok) throw new Error(await readError(response));
 }
 
+export type AskResult = RetrievalResult & {
+  answer: string;
+  model: string;
+};
+
+export async function askVault(
+  vaultUrl: string,
+  workspaceId: string,
+  query: string,
+  chutesApiKey: string,
+  topK = 4,
+): Promise<AskResult> {
+  const response = await fetch(
+    `${vaultUrl}/ask`,
+    withAuth({
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        workspace_id: workspaceId,
+        query,
+        top_k: topK,
+        chutes_api_key: chutesApiKey,
+      }),
+      signal: AbortSignal.timeout(120000),
+    }),
+  );
+  noteAuth(response);
+  if (response.status === 423 || response.status === 401) throw new VaultLockedError();
+  if (!response.ok) throw new Error(await readError(response));
+  const body = (await response.json()) as {
+    answer?: string;
+    model?: string;
+    chunks?: RetrievedChunk[];
+    min_cosine?: unknown;
+    filtered_chunks?: unknown;
+  };
+  return {
+    answer: body.answer || "",
+    model: body.model || "",
+    chunks: body.chunks || [],
+    minCosine: typeof body.min_cosine === "number" ? body.min_cosine : null,
+    filteredChunks: typeof body.filtered_chunks === "number" ? body.filtered_chunks : 0,
+  };
+}
+
 export async function retrieveChunks(vaultUrl: string, workspaceId: string, query: string, topK = 4): Promise<RetrievalResult> {
   const response = await fetch(
     `${vaultUrl}/retrieve`,

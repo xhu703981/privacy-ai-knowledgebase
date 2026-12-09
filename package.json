@@ -1,13 +1,11 @@
 {
-  "name": "privacy-ai-blind-router",
+  "name": "enterprise-knowledge-base",
   "private": true,
   "type": "module",
-  "description": "Privacy AI blind router: the browser encrypts, the router forwards ciphertext, and the vault stays local.",
+  "description": "Enterprise knowledge base: encrypted SQL on the user's machine, answers from the Chutes API.",
   "scripts": {
     "start": "bash start.sh",
-    "stop": "bash scripts/stop.sh",
-    "pin-trust": "python3 scripts/derive_trust.py",
-    "prove": "python3 scripts/prove.py"
+    "stop": "bash scripts/stop.sh"
   },
   "engines": {
     "node": ">=20"
