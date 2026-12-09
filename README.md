@@ -4,7 +4,13 @@ An employee asks a question in the workbench. The workbench retrieves passages f
 
 ## Project Origins
 
-This privacy-aware blind router project evolved from [My-Mini-Wiki](https://github.com/xhu703981/My-Mini-Wiki), a personal knowledge base system. The original wiki project (preserved under [`mini-wiki/`](mini-wiki/)) explored RAG-based retrieval with hybrid search (BM25 + dense embeddings). That foundation informed the design of the encrypted knowledge vault (`kb-vault`) and local hybrid retrieval features in this blind router demo.
+This privacy-aware blind router evolved through three generations of knowledge base prototypes:
+
+1. **[Personal-Knowledgebase](https://github.com/xhu703981/Personal-Knowledgebase)** (April-July 2026) — The earliest prototype ([`personal-knowledgebase/`](personal-knowledgebase/)), exploring basic PDF text extraction for personal document processing.
+
+2. **[My-Mini-Wiki](https://github.com/xhu703981/My-Mini-Wiki)** (April-October 2026) — Full-featured development ([`mini-wiki/`](mini-wiki/)) that added RAG-based retrieval with hybrid search (BM25 + dense embeddings), FastAPI endpoints, Docker containerization, and RAGAS evaluation.
+
+3. **Privacy AI Blind Router** (this project) — Production system building on those foundations with encrypted storage (SQLCipher + AES-256-GCM), ciphertext-only routing, hardware attestation, and fail-closed TEE channels. The encrypted knowledge vault (`kb-vault`) and local hybrid retrieval directly descend from the Mini-Wiki architecture.
 
 `8640` and `8641` are Python. The workbench on `4317` stays TypeScript because encryption runs in the browser. `8642` is Python. The upstream in this build is `tee-enclave-mock` on port `8641`. With no model key it answers from a demo stub inside the mock enclave. `TEE_PROVIDER=chutes` is a separate channel. The workbench encrypts to a verified Chutes instance key, and `8641` only forwards ciphertext. A failed attestation opens the circuit breaker. Chutes mode does not fall back to the demo enclave key.
 

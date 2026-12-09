@@ -1,8 +1,8 @@
 import fitz
 from pathlib import Path
 
-RAW_DIR = Path(r"C:\Users\xhu70\Documents\my-wiki\raw")
-OUTPUT_DIR = Path(r"C:\Users\xhu70\Documents\my-wiki\wiki")
+RAW_DIR = Path(__file__).parent.parent / "raw"
+OUTPUT_DIR = Path(__file__).parent.parent / "wiki"
 
 def process_pdf(pdf_file):
     doc = fitz.open(pdf_file)
