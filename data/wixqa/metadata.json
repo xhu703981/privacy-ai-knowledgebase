@@ -1,0 +1,12 @@
+{
+  "dataset": "Wix/WixQA",
+  "license": "MIT",
+  "source": "https://huggingface.co/datasets/Wix/WixQA",
+  "paper": "https://arxiv.org/abs/2505.08643",
+  "description": "Enterprise RAG Question-Answering Benchmark with Wix Help Center corpus",
+  "corpus_size": 6221,
+  "qa_expertwritten": 200,
+  "qa_simulated": 200,
+  "qa_synthetic": 6221,
+  "downloaded": true
+}

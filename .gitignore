@@ -9,6 +9,12 @@ dist/
 .env
 .run/
 data/
+# Keep metadata but exclude large WixQA dataset files
+!data/wixqa/
+data/wixqa/*.jsonl
+data/wixqa/kb_vault_documents.json
+!data/wixqa/metadata.json
+!data/wixqa/sample_corpus.json
 *.log
 .DS_Store
 coverage/
