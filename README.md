@@ -2,6 +2,10 @@
 
 An employee asks a question in the workbench. The workbench retrieves passages from a local encrypted knowledge base, then encrypts the question and those passages before anything leaves the machine. The blind router checks the tenant, counts ciphertext bytes, and forwards the ciphertext. It cannot decrypt the body.
 
+## Project Origins
+
+This privacy-aware blind router project evolved from [My-Mini-Wiki](https://github.com/xhu703981/My-Mini-Wiki), a personal knowledge base system. The original wiki project (preserved under [`mini-wiki/`](mini-wiki/)) explored RAG-based retrieval with hybrid search (BM25 + dense embeddings). That foundation informed the design of the encrypted knowledge vault (`kb-vault`) and local hybrid retrieval features in this blind router demo.
+
 `8640` and `8641` are Python. The workbench on `4317` stays TypeScript because encryption runs in the browser. `8642` is Python. The upstream in this build is `tee-enclave-mock` on port `8641`. With no model key it answers from a demo stub inside the mock enclave. `TEE_PROVIDER=chutes` is a separate channel. The workbench encrypts to a verified Chutes instance key, and `8641` only forwards ciphertext. A failed attestation opens the circuit breaker. Chutes mode does not fall back to the demo enclave key.
 
 `kb-vault` on port `8642` is the knowledge base. It boots locked. It keeps the data key only in memory while unlocked. It stores documents in SQLCipher plus AES-256-GCM blobs. It never calls an embedding or model API.
