@@ -18,7 +18,7 @@ from rank_bm25 import BM25Okapi
 from .embed import embed_query, embeddings_enabled, model_available, vector_from_blob
 
 TOKEN = re.compile(r"[A-Za-z0-9]+(?:[-_][A-Za-z0-9]+)*")
-# A total passage budget keeps the sealed /e2e/invoke blob near the size that already succeeded.
+# A total passage budget keeps the prompt sent to Chutes a bounded size.
 CONTEXT_CHAR_BUDGET = 1600
 RRF_K = 60
 # Dense cosine is the normalized dot product of BAAI/bge-small-en-v1.5.

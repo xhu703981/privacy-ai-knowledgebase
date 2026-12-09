@@ -1,5 +1,5 @@
 {
-  "name": "privacy-ai-blind-router-frontend",
+  "name": "enterprise-knowledge-base-frontend",
   "private": true,
   "type": "module",
   "scripts": {
@@ -8,8 +8,6 @@
     "preview": "vite preview --host 0.0.0.0 --port 4317 --strictPort"
   },
   "dependencies": {
-    "@noble/ciphers": "^1.3.0",
-    "@noble/post-quantum": "^0.5.1",
     "@radix-ui/react-dialog": "^1.1.4",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
