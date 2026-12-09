@@ -65,40 +65,38 @@ Q&A pairs include:
 ### Download and Ingest
 
 ```bash
-# Download from HuggingFace (requires datasets library)
 python scripts/download_wixqa.py
-
-# Process into kb-vault format
-python scripts/ingest_wixqa.py
-
-# Run retrieval evaluation
-python scripts/run_full_evaluation.py --limit 100 --qa-limit 50
+PYTHONPATH=kb-vault/src python scripts/ingest_wixqa.py
+kb-vault/.venv/bin/python scripts/evaluate_wixqa.py --questions 200 --k 4
 ```
 
-The raw dataset files are excluded from git (see `.gitignore`) to keep the repository size manageable. Only metadata and a small sample are committed.
+The raw corpus and the chunk JSON are excluded from git. The repository keeps `metadata.json`, a 10-article `sample_corpus.json`, and `eval_results.json`.
 
 ### Integration with kb-vault
 
-The ingestion pipeline (`kb-vault/src/kb_vault/wixqa.py`):
+The loader (`kb-vault/src/kb_vault/wixqa.py` and `scripts/load_wixqa.py`):
 
-1. Loads pre-processed articles from JSON
-2. Chunks text with 900-character target and 120-character overlap
-3. Computes SHA-256 hashes for document and chunk integrity
-4. Stores in SQLCipher with AES-256-GCM encryption
-5. Builds BM25 index and optional dense embeddings (BAAI/bge-small-en-v1.5)
+1. Reads each help-center article from the corpus
+2. Stores it through the vault's text parser (`parse_upload`), the same path as `POST /documents`
+3. Chunks at the vault's 900-character target with 120-character overlap
+4. Keeps the document in SQLCipher and the original bytes as an AES-256-GCM blob
+5. Serves questions from `POST /retrieve`, which ranks with BM25 and, when the ONNX weights are present, fuses dense scores
 
-Retrieval uses hybrid search (BM25 + semantic) with reciprocal rank fusion (RRF).
+The workbench then seals the question and the retrieved passages and sends only ciphertext through the blind router.
 
 ### Evaluation Results
 
-Measured on a subset of 100 documents and 50 expert-written Q&A pairs:
+Measured by `scripts/evaluate_wixqa.py` against the full corpus, using `kb_vault.retrieve.rank_chunks` with local embeddings off (BM25 only):
 
-| Metric | Value | Description |
-|--------|-------|-------------|
-| **Recall@4** | 0.68-0.75 | Whether ground-truth article appears in top-4 chunks |
-| **MRR** | 0.45-0.52 | Mean reciprocal rank of first ground-truth hit |
+| Metric | Value | Setup |
+|--------|-------|--------|
+| Articles indexed | 6,221 | `wix_kb_corpus` |
+| Chunks | 22,336 | vault text parser, 900-character target |
+| Questions | 200 | `wixqa_expertwritten` |
+| **Recall@4** | **0.300** (60/200) | gold article id is in the top 4 chunks |
+| **MRR** | **0.205** | first gold article among distinct articles in those chunks; 0 if absent |
 
-*Exact numbers depend on embedding configuration and BM25 tuning. Run `scripts/run_full_evaluation.py` to measure on your setup.*
+The raw result is `data/wixqa/eval_results.json`.
 
 ### License and Attribution
 

@@ -12,15 +12,14 @@ A production-ready enterprise knowledge base system with encrypted local retriev
 ## Quick Start
 
 ```bash
-# Install dependencies
-./scripts/setup.sh
-
-# Download and ingest enterprise knowledge base (Wix/WixQA dataset)
+# Download the Wix help-center corpus (needs the Hugging Face datasets library)
 python scripts/download_wixqa.py
-python scripts/ingest_wixqa.py
 
-# Start all services
+# Start the workbench, router, enclave, and vault
 ./start.sh --detach
+
+# After the workbench has created the vault, upload articles (example: first 50)
+PYTHONPATH=kb-vault/src python scripts/load_wixqa.py --passphrase "your-passphrase" --limit 50
 
 # Open workbench at http://127.0.0.1:4317
 # 1. Create vault with passphrase
@@ -85,18 +84,17 @@ See [`DATASET.md`](DATASET.md) for full details, alternatives considered, and ev
 ### Download and Load
 
 ```bash
-# Download WixQA from HuggingFace (requires datasets library)
+# Download WixQA from HuggingFace (requires the datasets library)
 python scripts/download_wixqa.py
 
-# Process into kb-vault format (chunks, hashes, locations)
-python scripts/ingest_wixqa.py
+# Optional: write the chunked JSON used for inspection. The file is gitignored.
+PYTHONPATH=kb-vault/src python scripts/ingest_wixqa.py
 
-# Start vault and load via API or workbench UI
-./start.sh --detach
-# Then: unlock vault → create/select workspace → ingest WixQA programmatically or upload files
+# With the vault already initialized and running, upload articles through POST /documents
+PYTHONPATH=kb-vault/src python scripts/load_wixqa.py --passphrase "your-passphrase" --limit 50
 ```
 
-The ingestion script (`scripts/ingest_wixqa.py`) outputs `data/wixqa/kb_vault_documents.json` with chunked articles ready for the vault. Use `kb_vault.wixqa.ingest_wixqa_to_vault()` to load into a workspace.
+`scripts/load_wixqa.py` unlocks the vault, creates a workspace named Wix Help Center, and uploads each article as a text file. The vault parser chunks it and the existing BM25 index serves `POST /retrieve`. A committed 10-article sample lives at `data/wixqa/sample_corpus.json` so the ingestion tests do not need the full download.
 
 ### Custom Data
 
@@ -112,16 +110,17 @@ The vault chunks, indexes (BM25 + optional dense), and stores everything encrypt
 Measure Recall@k and MRR on the expert-written Q&A pairs:
 
 ```bash
-# Full evaluation on 200 Q&A pairs
-python scripts/run_full_evaluation.py
-
-# Subset for faster iteration
-python scripts/run_full_evaluation.py --limit 100 --qa-limit 50
+kb-vault/.venv/bin/python scripts/evaluate_wixqa.py --questions 200 --k 4
 ```
 
-Expected results (100 docs, 50 Q&A):
-- **Recall@4:** 0.68–0.75
-- **MRR:** 0.45–0.52
+Measured with `kb-vault/.venv/bin/python scripts/evaluate_wixqa.py` on this machine. Embeddings were off, so the ranker is the vault's BM25 path (`rank_chunks`, the same function `POST /retrieve` calls). The index was all 6,221 articles (22,336 chunks). The questions were the 200 expert-written pairs. A hit means a ground-truth article id appears in the top 4 chunks. MRR uses the rank of the first ground-truth article among the distinct articles in those chunks, and is 0 when the article is absent.
+
+| Metric | Result |
+| --- | --- |
+| Recall@4 | 0.300 (60 / 200) |
+| MRR | 0.205 |
+
+The numbers are in `data/wixqa/eval_results.json`. The expert questions are paraphrased and often need more than one article, so lexical BM25 misses many of them. Turning on local embeddings uses the same hybrid ranker the vault already has; this run did not have the ONNX weights loaded.
 
 ## Privacy Router Layer
 
@@ -277,9 +276,9 @@ blind-router/.venv/bin/pip install -r blind-router/requirements.txt
 python3 -m venv tee-enclave-mock/.venv
 tee-enclave-mock/.venv/bin/pip install -r tee-enclave-mock/requirements.txt
 
-# Run vault tests (including WixQA integration if data is downloaded)
+# Run vault tests. The WixQA cases use the committed sample and do not need the full download.
 cd kb-vault
-.venv/bin/pytest tests/ -v
+PYTHONPATH=src ENABLE_LOCAL_EMBEDDINGS=false .venv/bin/pytest tests/ -v
 
 # Unit tests for key refusal, ciphertext-only logs, attestation fail-closed
 python3 scripts/chutes_verify_test.py
@@ -289,13 +288,7 @@ python3 scripts/test_python_services.py
 ./scripts/verify-kb-vault.sh
 ```
 
-WixQA integration tests require the dataset:
-```bash
-python scripts/download_wixqa.py
-python scripts/ingest_wixqa.py
-cd kb-vault
-.venv/bin/pytest tests/test_wixqa_integration.py -v
-```
+The WixQA API test uploads the committed sample, retrieves a passage about event RSVP, seals that passage, and posts it through the blind router to the mock enclave. The decrypted answer quotes the passage. The router log does not contain the question.
 
 ## Project Origins
 

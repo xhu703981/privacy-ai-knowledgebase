@@ -8,13 +8,12 @@ blind-router/.venv/
 dist/
 .env
 .run/
-data/
-# Keep metadata but exclude large WixQA dataset files
+data/*
 !data/wixqa/
-data/wixqa/*.jsonl
-data/wixqa/kb_vault_documents.json
+data/wixqa/*
 !data/wixqa/metadata.json
 !data/wixqa/sample_corpus.json
+!data/wixqa/eval_results.json
 *.log
 .DS_Store
 coverage/

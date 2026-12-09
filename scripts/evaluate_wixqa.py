@@ -1,136 +1,114 @@
 #!/usr/bin/env python3
-"""Evaluate retrieval performance on WixQA Q&A pairs.
+"""Measure article Recall@k and MRR for WixQA questions.
 
-Metrics:
-- Recall@k: Whether any ground-truth article appears in top-k results
-- MRR (Mean Reciprocal Rank): 1/rank of first ground-truth article
+Uses kb_vault.retrieve.rank_chunks, the same ranker POST /retrieve calls.
+Local embeddings stay off so the number matches a vault without the ONNX model.
+The 1600-character prompt budget is lifted only inside this process so Recall@k
+counts ranked articles rather than how many passages fit in one sealed request.
 """
 
+from __future__ import annotations
+
+import argparse
 import json
+import os
 import sys
-from collections import defaultdict
 from pathlib import Path
-from typing import Dict, List, Set, Tuple
+
+os.environ["ENABLE_LOCAL_EMBEDDINGS"] = "false"
+os.environ["HF_HUB_OFFLINE"] = "1"
+
+REPO = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(REPO / "kb-vault" / "src"))
+
+import kb_vault.retrieve as retrieve  # noqa: E402
+from kb_vault.retrieve import rank_chunks  # noqa: E402
+from kb_vault.wixqa import article_id_from_filename, chunks_from_records, iter_corpus  # noqa: E402
 
 
-def load_qa_pairs(qa_path: Path) -> List[dict]:
-    """Load Q&A pairs from JSONL file."""
-    pairs = []
-    with open(qa_path, "r", encoding="utf-8") as f:
-        for line in f:
-            if line.strip():
-                pairs.append(json.loads(line))
-    return pairs
+def load_questions(path: Path, limit: int | None) -> list[dict]:
+    questions = []
+    for record in iter_corpus(path):
+        if record.get("question") and record.get("article_ids"):
+            questions.append(record)
+        if limit is not None and len(questions) >= limit:
+            break
+    return questions
 
 
-def article_id_from_chunk_id(chunk_id: str, id_to_article: Dict[str, str]) -> str:
-    """Map chunk ID to article ID."""
-    return id_to_article.get(chunk_id, "")
+def unique_articles(ranked: list[dict]) -> list[str]:
+    found: list[str] = []
+    for chunk in ranked:
+        article_id = chunk.get("document_id") or article_id_from_filename(chunk.get("filename") or "")
+        if article_id and article_id not in found:
+            found.append(article_id)
+    return found
 
 
-def build_chunk_to_article_map(documents_path: Path) -> Dict[str, str]:
-    """Build mapping from chunk SHA to article ID."""
-    with open(documents_path, "r", encoding="utf-8") as f:
-        data = json.load(f)
-    
-    chunk_to_article = {}
-    for doc in data.get("documents", []):
-        article_id = doc["id"]
-        for chunk in doc["chunks"]:
-            chunk_to_article[chunk["chunk_sha256"]] = article_id
-    return chunk_to_article
-
-
-def evaluate_retrieval(
-    vault,
-    workspace_id: str,
-    qa_pairs: List[dict],
-    chunk_to_article: Dict[str, str],
-    top_k: int = 4,
-) -> Dict[str, float]:
-    """Evaluate retrieval performance on Q&A pairs.
-    
-    Returns:
-        Dict with metrics: recall@k, mrr, num_evaluated
-    """
+def evaluate(chunks: list[dict], questions: list[dict], cutoff: int) -> dict:
+    retrieve.CONTEXT_CHAR_BUDGET = 10**9
     recalls = []
-    reciprocal_ranks = []
-    
-    for i, qa in enumerate(qa_pairs, start=1):
-        question = qa.get("question", "")
-        ground_truth_ids = set(qa.get("article_ids", []))
-        
-        if not question or not ground_truth_ids:
-            continue
-        
-        try:
-            # Retrieve chunks
-            chunks = vault.chunks_for_workspace(workspace_id)
-            from kb_vault.retrieve import rank_chunks
-            ranked, _ = rank_chunks(question, chunks, top_k, workspace_id)
-            
-            # Map retrieved chunks to article IDs
-            retrieved_article_ids = []
-            for chunk in ranked:
-                chunk_sha = chunk.get("chunk_sha256", "")
-                article_id = chunk_to_article.get(chunk_sha, "")
-                if article_id and article_id not in retrieved_article_ids:
-                    retrieved_article_ids.append(article_id)
-            
-            # Compute recall@k
-            has_match = any(aid in ground_truth_ids for aid in retrieved_article_ids)
-            recalls.append(1.0 if has_match else 0.0)
-            
-            # Compute reciprocal rank
-            rr = 0.0
-            for rank, article_id in enumerate(retrieved_article_ids, start=1):
-                if article_id in ground_truth_ids:
-                    rr = 1.0 / rank
-                    break
-            reciprocal_ranks.append(rr)
-            
-            if i % 20 == 0:
-                print(f"  Evaluated {i}/{len(qa_pairs)} questions...")
-        except Exception as e:
-            print(f"Error evaluating question {i}: {e}")
-            continue
-    
-    if not recalls:
-        return {"recall@k": 0.0, "mrr": 0.0, "num_evaluated": 0}
-    
+    reciprocal = []
+    for index, item in enumerate(questions, start=1):
+        gold = set(item["article_ids"])
+        ranked, method = rank_chunks(item["question"], chunks, cutoff, "wixqa-eval")
+        articles = unique_articles(ranked)
+        hit_rank = 0
+        for rank, article_id in enumerate(articles, start=1):
+            if article_id in gold:
+                hit_rank = rank
+                break
+        recalls.append(1.0 if hit_rank and hit_rank <= cutoff else 0.0)
+        reciprocal.append(1.0 / hit_rank if hit_rank else 0.0)
+        if index % 40 == 0:
+            print(f"  {index}/{len(questions)}", flush=True)
+    count = len(questions)
     return {
-        "recall@k": sum(recalls) / len(recalls),
-        "mrr": sum(reciprocal_ranks) / len(reciprocal_ranks),
-        "num_evaluated": len(recalls),
+        "method": method if questions else "bm25",
+        "questions": count,
+        "cutoff": cutoff,
+        "recall_at_k": (sum(recalls) / count) if count else 0.0,
+        "mrr": (sum(reciprocal) / count) if count else 0.0,
+        "hits": int(sum(recalls)),
     }
 
 
-def run_evaluation(
-    vault,
-    workspace_id: str,
-    qa_path: Path,
-    documents_path: Path,
-    limit: int | None = None,
-) -> Dict[str, float]:
-    """Run full retrieval evaluation."""
-    print(f"Loading Q&A pairs from {qa_path}...")
-    qa_pairs = load_qa_pairs(qa_path)
-    if limit is not None and limit > 0:
-        qa_pairs = qa_pairs[:limit]
-    print(f"Loaded {len(qa_pairs)} Q&A pairs")
-    
-    print("Building chunk-to-article mapping...")
-    chunk_to_article = build_chunk_to_article_map(documents_path)
-    print(f"Mapped {len(chunk_to_article)} chunks to articles")
-    
-    print("Evaluating retrieval...")
-    metrics = evaluate_retrieval(vault, workspace_id, qa_pairs, chunk_to_article)
-    
-    return metrics
+def main() -> None:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--questions", type=int, default=200, help="How many expert Q&A pairs to score")
+    parser.add_argument("--k", type=int, default=4)
+    parser.add_argument("--corpus-limit", type=int, default=None, help="Index only the first N articles")
+    args = parser.parse_args()
+
+    data = REPO / "data" / "wixqa"
+    corpus_path = data / "wix_kb_corpus.jsonl"
+    questions_path = data / "wixqa_expertwritten.jsonl"
+    if not corpus_path.is_file() or not questions_path.is_file():
+        print("Missing WixQA files. Run: python scripts/download_wixqa.py")
+        sys.exit(1)
+
+    print("Chunking corpus with the vault text parser...", flush=True)
+    chunks = chunks_from_records(iter_corpus(corpus_path), limit=args.corpus_limit)
+    print(f"Indexed chunks: {len(chunks)}", flush=True)
+    questions = load_questions(questions_path, args.questions)
+    print(f"Scoring {len(questions)} expert questions at k={args.k}", flush=True)
+    metrics = evaluate(chunks, questions, args.k)
+    metrics.update(
+        {
+            "dataset": "Wix/WixQA",
+            "license": "MIT",
+            "source": "https://huggingface.co/datasets/Wix/WixQA",
+            "split": "wixqa_expertwritten",
+            "embeddings": False,
+            "ranker": "kb_vault.retrieve.rank_chunks",
+            "indexed_chunks": len(chunks),
+        }
+    )
+    out = data / "eval_results.json"
+    out.write_text(json.dumps(metrics, indent=2) + "\n", encoding="utf-8")
+    print(json.dumps(metrics, indent=2))
+    print(f"Wrote {out}")
 
 
 if __name__ == "__main__":
-    # This script is meant to be used as a module
-    # See tests/test_wixqa_integration.py for usage
-    print("This script should be imported and used with a vault instance.")
-    print("See tests/test_wixqa_integration.py for an example.")
+    main()
