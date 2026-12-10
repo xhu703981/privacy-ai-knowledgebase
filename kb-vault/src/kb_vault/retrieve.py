@@ -148,8 +148,10 @@ def _tokenized(chunks: list[dict]) -> list[list[str]]:
 
 def _bm25_for(workspace_id: str | None, chunks: list[dict]) -> tuple[BM25Okapi, list[list[str]]]:
     global _hits, _misses
-    tokens = _tokenized(chunks)
+    # A warm query on 22,336 chunks spent 0.805s in tokenize and 0.044s in get_scores.
+    # Check the cache before tokenizing. The hit path must not walk the corpus text.
     if not workspace_id:
+        tokens = _tokenized(chunks)
         return BM25Okapi(tokens), tokens
     chunk_ids = tuple(chunk["chunk_id"] for chunk in chunks)
     with _cache_lock:
@@ -158,6 +160,7 @@ def _bm25_for(workspace_id: str | None, chunks: list[dict]) -> tuple[BM25Okapi, 
         if cached is not None and cached.chunk_ids == chunk_ids and cached.generation == stamp:
             _hits += 1
             return cached.model, cached.tokens
+    tokens = _tokenized(chunks)
     model = BM25Okapi(tokens)
     with _cache_lock:
         if _stamp(workspace_id) != stamp:

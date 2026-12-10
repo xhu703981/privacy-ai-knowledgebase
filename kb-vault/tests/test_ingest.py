@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -48,6 +49,47 @@ class IngestPipelineTests(unittest.TestCase):
             self.assertIn(vault.document_status(stored["id"])["status"], {"indexed", "embedded"})
             vault.lock()
         finally:
+            tmp.cleanup()
+
+    def test_enqueue_wakes_the_worker(self) -> None:
+        tmp, vault = _open()
+        try:
+            vault.start_worker()
+            time.sleep(0.05)
+            started = time.perf_counter()
+            stored = vault.add_document("general", "note.txt", b"Guests RSVP from the event page.\n")
+            status = "stored"
+            while time.perf_counter() - started < 0.15:
+                status = vault.document_status(stored["id"])["status"]
+                if status in {"indexed", "embedded"}:
+                    break
+                time.sleep(0.005)
+            self.assertIn(status, {"indexed", "embedded"})
+            self.assertLess(time.perf_counter() - started, 0.15)
+        finally:
+            vault.stop_worker()
+            vault.lock()
+            tmp.cleanup()
+
+    def test_one_call_indexes_many_stored_documents(self) -> None:
+        tmp, vault = _open()
+        try:
+            for index in range(10):
+                vault.add_document(
+                    "general",
+                    f"n{index}.txt",
+                    f"Retention clause number {index} stays in force.\n".encode(),
+                )
+            self.assertTrue(vault.process_one())
+            done = [
+                item
+                for item in vault.list_documents("general")
+                if item["status"] in {"indexed", "embedded"}
+            ]
+            self.assertEqual(len(done), 10)
+            self.assertEqual(vault._conn.execute("SELECT count(*) FROM chunk_stage").fetchone()[0], 0)
+        finally:
+            vault.lock()
             tmp.cleanup()
 
     def test_identical_bytes_are_stored_once(self) -> None:

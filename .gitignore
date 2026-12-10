@@ -17,6 +17,7 @@ data/bench/*
 !data/bench/latency_A.json
 !data/bench/latency_B.json
 !data/bench/latency_C.json
+!data/bench/latency_D.json
 *.log
 .DS_Store
 coverage/

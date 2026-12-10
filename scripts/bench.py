@@ -39,6 +39,10 @@ VERSIONS = {
         "commit": "1606175131931cd631014caf6155a1d030f8ceab",
         "label": "staged ingestion",
     },
+    "D": {
+        "commit": "HEAD",
+        "label": "wake, batched index, cached tokens",
+    },
 }
 
 C_SKIP = {
@@ -647,8 +651,10 @@ def run_version(
     return {
         "version": version,
         "label": VERSIONS[version]["label"],
-        "commit": commit,
+        "commit": None if version == "D" else commit,
+        "parent": commit if version == "D" else None,
         "skipped": False,
+        "note": "Vault code is the working tree committed with this file." if version == "D" else None,
         "machine": info,
         "embeddings": {
             "measured": False,
@@ -771,7 +777,7 @@ def main() -> None:
     for version in [part.strip() for part in args.versions.split(",") if part.strip()]:
         if version not in VERSIONS:
             raise SystemExit(f"Unknown version {version}")
-        wt = REPO if version == "B" else checkout_worktree(VERSIONS[version]["commit"], Path(args.worktree_dir) / version)
+        wt = REPO if version == "D" else checkout_worktree(VERSIONS[version]["commit"], Path(args.worktree_dir) / version)
         # runs argument is the timed count. measure_bulk uses the first call as warmup.
         result = run_version(
             version,

@@ -24,7 +24,8 @@ from . import ingest as ingest_mod
 from .crypto import decrypt_blob, derive_kek, encrypt_blob, new_dek, unwrap_dek, wrap_dek, zeroize
 from .embed import VECTOR_DIM, embed_passages, embeddings_enabled, model_available
 from .ingest import ParsedChunk, ScannedPdfUnsupported
-from .retrieve import drop_bm25_cache, invalidate_bm25
+from .retrieve import drop_bm25_cache
+from .retrieve import invalidate_bm25 as _drop_bm25
 
 log = logging.getLogger("kb-vault.ingest")
 
@@ -43,6 +44,12 @@ class WorkerInterrupted(Exception):
 
 def _now() -> str:
     return datetime.now(timezone.utc).replace(microsecond=0).isoformat()
+
+
+# Documents indexed in one commit when each file fits in a single chunk batch.
+INDEX_DOC_BATCH = 256
+# Idle wait. Enqueue sets _wake. This timeout is only the fallback if that poke is missed.
+IDLE_POLL_S = 30.0
 
 
 def _batch_size() -> int:
@@ -87,8 +94,10 @@ class Vault:
         self._dek: bytearray | None = None
         self._conn: sqlcipher3.Connection | None = None
         self._stop = threading.Event()
+        self._wake = threading.Event()
         self._worker: threading.Thread | None = None
         self._parsed: dict[str, list[ParsedChunk]] = {}
+        self._chunk_cache: dict[str, list[dict]] = {}
         self._before_index_commit = None
         self._after_chunk_batch = None
 
@@ -170,6 +179,8 @@ class Vault:
     def lock(self) -> dict:
         self.stop_worker()
         with self._lock:
+            if self._conn is not None:
+                self._remember_counts()
             self._close_locked()
             return self._status_unlocked()
 
@@ -190,10 +201,14 @@ class Vault:
 
     def stop_worker(self) -> None:
         self._stop.set()
+        self._wake.set()
         worker = self._worker
         if worker is not None and worker.is_alive() and worker is not threading.current_thread():
             worker.join(timeout=30)
         self._worker = None
+
+    def _poke(self) -> None:
+        self._wake.set()
 
     def _worker_loop(self) -> None:
         while not self._stop.is_set():
@@ -204,9 +219,18 @@ class Vault:
             except Exception:
                 log.exception("ingest step failed")
                 worked = True
+            if self._stop.is_set():
+                return
             if not worked:
-                if self._stop.wait(0.2):
-                    return
+                self._wake.wait(IDLE_POLL_S)
+                self._wake.clear()
+
+    def _invalidate(self, workspace_id: str | None) -> None:
+        if workspace_id is None:
+            self._chunk_cache.clear()
+        else:
+            self._chunk_cache.pop(workspace_id, None)
+        _drop_bm25(workspace_id)
 
     def list_workspaces(self) -> list[dict]:
         with self._lock:
@@ -269,7 +293,6 @@ class Vault:
             now = _now()
             if existing is not None and existing[1] == digest:
                 conn.commit()
-                self._remember_counts()
                 return self._upload_view(existing[0], workspace_id, filename, digest, len(raw), existing[2], existing[3], existing[4], True)
             if existing is None:
                 document_id = str(uuid.uuid4())
@@ -299,8 +322,8 @@ class Vault:
                 self._drop_blob_if_unused_locked(previous)
             self._enqueue_locked(document_id, now)
             conn.commit()
-            self._remember_counts()
-            invalidate_bm25(workspace_id)
+            self._invalidate(workspace_id)
+            self._poke()
             row = conn.execute(
                 "SELECT status, retry_count, chunk_count FROM documents WHERE id = ?",
                 (document_id,),
@@ -404,7 +427,8 @@ class Vault:
             )
             self._enqueue_locked(document_id, now)
             conn.commit()
-            invalidate_bm25(row[1])
+            self._invalidate(row[1])
+            self._poke()
         return self.document_status(document_id)
 
     def delete_document(self, document_id: str) -> None:
@@ -419,8 +443,7 @@ class Vault:
             conn.execute("DELETE FROM documents WHERE id = ?", (document_id,))
             self._drop_blob_if_unused_locked(row[1])
             conn.commit()
-            self._remember_counts()
-            invalidate_bm25(row[0])
+            self._invalidate(row[0])
             self._parsed.pop(row[1], None)
 
     def blob_count(self) -> int:
@@ -430,6 +453,9 @@ class Vault:
 
     def chunks_for_workspace(self, workspace_id: str) -> list[dict]:
         with self._lock:
+            cached = self._chunk_cache.get(workspace_id)
+            if cached is not None:
+                return cached
             conn = self._require()
             if conn.execute("SELECT 1 FROM workspaces WHERE id = ?", (workspace_id,)).fetchone() is None:
                 raise VaultError("unknown-workspace", 404)
@@ -448,7 +474,7 @@ class Vault:
                 """,
                 (embed_mod.MODEL_NAME, embed_mod.EMBEDDING_VERSION, workspace_id),
             ).fetchall()
-            return [
+            loaded = [
                 {
                     "chunk_id": row[0],
                     "document_id": row[1],
@@ -464,6 +490,8 @@ class Vault:
                 }
                 for row in rows
             ]
+            self._chunk_cache[workspace_id] = loaded
+            return loaded
 
     def reconcile_versions(self) -> int:
         count = 0
@@ -471,6 +499,8 @@ class Vault:
             self._require()
             while self._reconcile_one_locked():
                 count += 1
+        if count:
+            self._poke()
         return count
 
     def release_running_jobs(self) -> int:
@@ -495,6 +525,160 @@ class Vault:
             steps += 1
         raise RuntimeError("ingest did not finish")
 
+    def _index_stored_batch(self) -> bool:
+        """Index new documents in one transaction.
+
+        A file that is already partly chunked, or that has more chunks than
+        INGEST_BATCH, stays on the single-document path.
+        """
+        if self._after_chunk_batch is not None:
+            return False
+        with self._lock:
+            if self._conn is None:
+                return False
+            rows = self._conn.execute(
+                """
+                SELECT d.id, d.workspace_id, d.filename, d.content_sha256, b.body
+                FROM ingest_jobs j
+                JOIN documents d ON d.id = j.document_id
+                JOIN blobs b ON b.sha256 = d.content_sha256
+                WHERE j.state = 'pending' AND d.status = 'stored' AND d.chunks_done = 0
+                ORDER BY j.updated_at, j.document_id
+                LIMIT ?
+                """,
+                (INDEX_DOC_BATCH,),
+            ).fetchall()
+            # Copy ciphertext out of the lock, then decrypt and parse.
+            sealed = [(row[0], row[1], row[2], row[3], bytes(row[4])) for row in rows]
+            dek = self._dek
+        if not sealed:
+            return False
+        version = ingest_mod.CHUNKER_VERSION
+        limit = _batch_size()
+        ready: list[tuple] = []
+        failed: list[tuple[str, Exception]] = []
+        for document_id, _workspace_id, filename, sha, body in sealed:
+            try:
+                raw = decrypt_blob(dek, body)
+                parsed = self._parsed_chunks(sha, version, filename, raw)
+            except Exception as exc:
+                failed.append((document_id, exc))
+                continue
+            if not parsed or len(parsed) > limit:
+                continue
+            ready.append(((document_id, _workspace_id, filename, sha), parsed))
+        if not ready and not failed:
+            return False
+        workspaces: set[str] = set()
+        with self._lock:
+            conn = self._require()
+            conn.commit()
+            conn.execute("BEGIN IMMEDIATE")
+            try:
+                now = _now()
+                changed = 0
+                for document_id, exc in failed:
+                    if self._fail_pending_locked(document_id, exc, now):
+                        changed += 1
+                for row, parsed in ready:
+                    current = self._doc_locked(row[0])
+                    if (
+                        current is None
+                        or current["status"] != "stored"
+                        or current["chunks_done"] != 0
+                        or current["content_sha256"] != row[3]
+                    ):
+                        continue
+                    self._write_indexed_locked(current, row[3], version, parsed, now)
+                    if self._before_index_commit is not None:
+                        self._before_index_commit(conn)
+                    workspaces.add(row[1])
+                    changed += 1
+                if changed == 0:
+                    conn.rollback()
+                    return False
+                conn.commit()
+            except Exception:
+                conn.rollback()
+                raise
+            for workspace_id in workspaces:
+                self._invalidate(workspace_id)
+            for row, _parsed_chunks in ready:
+                self._parsed.pop(f"{version}:{row[3]}", None)
+        return True
+
+    def _write_indexed_locked(self, doc: dict, sha: str, version: str, parsed: list[ParsedChunk], now: str) -> None:
+        conn = self._conn
+        conn.execute(
+            "DELETE FROM vectors WHERE chunk_id IN (SELECT id FROM chunks WHERE document_id = ?)",
+            (doc["id"],),
+        )
+        conn.execute("DELETE FROM chunks WHERE document_id = ?", (doc["id"],))
+        conn.executemany(
+            """
+            INSERT INTO chunks (
+              id, document_id, workspace_id, chunk_index, location, text, chunk_sha256, chunker_version
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            [
+                (
+                    str(uuid.uuid4()),
+                    doc["id"],
+                    doc["workspace_id"],
+                    chunk.chunk_index,
+                    chunk.location,
+                    chunk.text,
+                    chunk.chunk_sha256,
+                    version,
+                )
+                for chunk in parsed
+            ],
+        )
+        conn.execute("DELETE FROM chunk_stage WHERE document_id = ?", (doc["id"],))
+        conn.execute(
+            """
+            UPDATE documents
+            SET status = 'indexed', indexed_sha256 = ?, indexed_chunker_version = ?,
+                chunk_count = ?, chunks_done = ?, chunks_total = ?, embed_done = 0,
+                embedding_model = NULL, embedding_version = NULL, error = NULL, updated_at = ?
+            WHERE id = ?
+            """,
+            (sha, version, len(parsed), len(parsed), len(parsed), now, doc["id"]),
+        )
+        state = "pending" if self._embed_wanted() else "done"
+        conn.execute(
+            """
+            UPDATE ingest_jobs
+            SET state = ?, error = NULL, attempts = attempts + 1, updated_at = ?
+            WHERE document_id = ? AND state = 'pending'
+            """,
+            (state, now, doc["id"]),
+        )
+
+    def _fail_pending_locked(self, document_id: str, exc: Exception, now: str) -> bool:
+        code = _fail_code(exc)
+        current = self._doc_locked(document_id)
+        if current is None or current["status"] != "stored":
+            return False
+        self._conn.execute(
+            """
+            UPDATE documents
+            SET status = 'failed', error = ?, retry_count = retry_count + 1, updated_at = ?
+            WHERE id = ? AND status = 'stored'
+            """,
+            (code, now, document_id),
+        )
+        self._conn.execute(
+            """
+            UPDATE ingest_jobs
+            SET state = 'failed', error = ?, attempts = attempts + 1, updated_at = ?
+            WHERE document_id = ? AND state = 'pending'
+            """,
+            (code, now, document_id),
+        )
+        log.info("ingest failed id=%s error=%s", document_id, code)
+        return True
+
     def process_one(self) -> bool:
         if self._stop.is_set() and self._worker is not None and threading.current_thread() is self._worker:
             return False
@@ -505,6 +689,11 @@ class Vault:
                 return True
             if self._enqueue_embed_locked():
                 return True
+        if self._index_stored_batch():
+            return True
+        with self._lock:
+            if self._conn is None:
+                return False
             document_id = self._claim_locked()
             if document_id is None:
                 return False
@@ -674,7 +863,7 @@ class Vault:
         except Exception:
             conn.rollback()
             raise
-        invalidate_bm25(doc["workspace_id"])
+        self._invalidate(doc["workspace_id"])
         self._parsed.pop(f"{ingest_mod.CHUNKER_VERSION}:{doc['content_sha256']}", None)
         return not self._embed_wanted()
 
@@ -734,7 +923,7 @@ class Vault:
                 (done, _now(), doc["id"]),
             )
             conn.commit()
-            invalidate_bm25(doc["workspace_id"])
+            self._invalidate(doc["workspace_id"])
             if done >= total and total > 0:
                 self._mark_embedded_locked(doc["id"])
                 return True
@@ -802,7 +991,7 @@ class Vault:
                 if missing == 0:
                     self._mark_embedded_locked(document_id)
             self._conn.commit()
-            invalidate_bm25(None)
+            self._invalidate(None)
 
     def _enqueue_embed_locked(self) -> bool:
         if not self._embed_wanted():
@@ -861,7 +1050,7 @@ class Vault:
         )
         self._enqueue_locked(row[0], now)
         self._conn.commit()
-        invalidate_bm25(row[1])
+        self._invalidate(row[1])
         return True
 
     def _claim_locked(self) -> str | None:
@@ -982,6 +1171,7 @@ class Vault:
             raise VaultError("bad-passphrase", 400)
 
     def _remember_counts(self) -> None:
+        # Init and lock only. Counting documents on every upload walked the table once per file.
         if self._conn is None or not self.meta_path.is_file():
             return
         meta = json.loads(self.meta_path.read_text("utf-8"))
@@ -1013,7 +1203,9 @@ class Vault:
         conn.execute("PRAGMA cipher_memory_security = ON")
         conn.execute("PRAGMA foreign_keys = ON")
         conn.execute("PRAGMA temp_store = MEMORY")
-        conn.execute("PRAGMA journal_mode = DELETE")
+        conn.execute("PRAGMA journal_mode = WAL")
+        # Default cache is 2MB. Past about 4,000 documents each commit slowed down.
+        conn.execute("PRAGMA cache_size = -65536")
         self._conn = conn
 
     def _migrate(self) -> None:
@@ -1196,4 +1388,5 @@ class Vault:
         zeroize(self._dek)
         self._dek = None
         self._parsed.clear()
+        self._chunk_cache.clear()
         drop_bm25_cache()
