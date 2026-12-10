@@ -1,0 +1,6 @@
+{
+  "version": "C",
+  "commit": "7f99489bdd1a8c93b63419a96b09079a8c114893",
+  "skipped": true,
+  "reason": "7f99489 is the commit before the PR #4 merge. kb-vault store.py and ingest.py match 1aff386. retrieve.py differs by a comment. The router and mock enclave are a separate answer path. They need the browser seal, tee-enclave-mock, and blind-router. That is a second stack, so this bench does not time C. A vault-only run would repeat A."
+}

@@ -54,6 +54,43 @@ kb-vault/.venv/bin/python scripts/evaluate_wixqa.py --questions 200 --k 4
 
 On all 6,221 articles (22,336 chunks) and the 200 expert-written questions, Recall@4 was **0.300** (60/200) and MRR was **0.205**. A hit means a gold article id is in the top 4 chunks. Those numbers are in `data/wixqa/eval_results.json`. BM25 scoring is unchanged, so the eval was not re-run.
 
+## Latency
+
+`scripts/bench.py` times two commits on one machine. A is `1aff386`: the upload response is sent after the chunks are committed. B is `1606175`: the upload response is sent after the encrypted original is stored, and a worker builds the index. Each row is the p50 or p95 of 5 runs after 1 warmup. The percentile is linear interpolation at rank `(n-1) * p`.
+
+Measured on Linux 6.18.67+, Intel Xeon, 4 cores at 2400 MHz, MemTotal 16387680 kB, Python 3.12.3. Embeddings were off. `CHUTES_API_KEY` was unset, so Chutes end to end time and time to first token were not measured. That call runs only when the variable is set.
+
+C is `7f99489`, the commit before the PR #4 merge. It was not timed. `store.py` and `ingest.py` match A, and `retrieve.py` differs by a comment. The old router and mock enclave need a browser seal plus two more processes. A vault-only run would repeat A.
+
+Upload ack uses one article (2460 bytes) with a unique line each run, so B does not treat later runs as a duplicate blob. Time to searchable starts at the same request. On A it is the ack time. On B the clock stops when BM25 returns the token. The worker waits up to 0.2s when it is idle, and that wait is inside B's number. Bulk ingest is all 6,221 articles into a fresh vault, 0 failures. Query time is `POST /retrieve` for the 200 expert questions on that index. The p50 and p95 use the 1,000 question times from 5 passes. The warmup pass builds the in-memory BM25 index. Later passes reuse it and still read chunks from SQLCipher. Recall@4 and MRR are computed in process on the full corpus with embeddings off, same hit rule as `scripts/evaluate_wixqa.py`. Both versions scored 60/200 and MRR 0.204583, which is the value in `data/wixqa/eval_results.json` (shown as 0.205 at 3 decimals).
+
+| Metric | A | B |
+| --- | --- | --- |
+| Upload ack p50 (ms) | 2.5 | 2.6 |
+| Upload ack p95 (ms) | 2.7 | 2.7 |
+| Time to searchable p50 (ms) | 2.5 | 205.8 |
+| Time to searchable p95 (ms) | 2.7 | 206.3 |
+| Time to embedded | skipped | skipped |
+| Bulk wall p50 (s) | 17.12 | 84.84 |
+| Bulk wall p95 (s) | 17.26 | 85.49 |
+| Bulk docs/min p50 | 21807.4 | 4399.7 |
+| Bulk docs/min p95 | 21875.0 | 4448.5 |
+| Query retrieval p50 (ms) | 1191.3 | 1215.8 |
+| Query retrieval p95 (ms) | 1304.8 | 1318.8 |
+| Chutes e2e p50 (ms) | not measured | not measured |
+| Chutes TTFT p50 (ms) | not measured | not measured |
+| Recall@4 | 0.300 | 0.300 |
+| MRR | 0.205 | 0.205 |
+
+Time to embedded was skipped. This machine has no `BAAI/bge-small-en-v1.5` ONNX file.
+
+```bash
+kb-vault/.venv/bin/python scripts/bench.py --versions A,B --runs 5
+kb-vault/.venv/bin/python scripts/bench.py --report data/bench/latency_A.json data/bench/latency_B.json
+```
+
+A is checked out in a git worktree. The WixQA files stay in this checkout under `data/wixqa/`. Raw samples are in `data/bench/latency_A.json` and `data/bench/latency_B.json`.
+
 ## Tests
 
 ```bash

@@ -12,6 +12,11 @@ data/wixqa/*
 !data/wixqa/metadata.json
 !data/wixqa/sample_corpus.json
 !data/wixqa/eval_results.json
+!data/bench/
+data/bench/*
+!data/bench/latency_A.json
+!data/bench/latency_B.json
+!data/bench/latency_C.json
 *.log
 .DS_Store
 coverage/
